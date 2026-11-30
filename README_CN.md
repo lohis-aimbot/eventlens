@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-168_Passing-10b981?style=flat-square" alt="168 项测试通过" />
+  <img src="https://img.shields.io/badge/Tests-170_Passing-10b981?style=flat-square" alt="170 项测试通过" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/实时看板-Live_PWA-2563eb?style=flat-square" alt="在线实时看板" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
   <img src="https://img.shields.io/badge/Strategy-v5_自动进化-6366f1?style=flat-square" alt="Strategy v5 自动进化" />
@@ -33,6 +33,7 @@
 
 ## 最新进展与研究日志
 
+- **`[2026/11/30]`** 加固云端 `24×5` 并发与桥接稳定性：全库统一开启 SQLite `WAL` 模式与 `busy_timeout=15000`（`QuoteStore` 启用 `synchronous=NORMAL` 消除刷盘阻塞），优化 `evolve-tick` 在无新成熟事件时惰性跳过 21 天全表行情扫描，为看板导出脚本增加 `flock` 互斥锁及 `IOSchedulingClass=idle` 后台 I/O 降权，为 `cTrader CLI` 容器注入 `LD_PRELOAD` 内核态 TCP Keepalive（`libtcpkeepalive.so`, `25s/10s/4`）并对齐 `MTU=1460`，同时在看门狗与 `EventLensCliBridge.cs` 中豁免纽约 `16:55–17:15` 日切停盘窗口（`MaxIdleTickSeconds=1200`）。
 - **`[2026/11/27]`** 上线 **Auto-Evolution 自动进化与反缩头乌龟奖惩引擎**（`src/eventlens/evolution.py`、`eventlens-shadow evolve-tick`、`eventlens-evolution.timer`）：每 `30 分钟` 对走完 `4 小时` 观察窗的事件做因果结算与严格踏空扣分（`alpha_miss = 1.0x`，漏 `T3 >= 25p` 大单边按 `1.25x` 重罚，躺平奖励压缩至 `+0.05`），设 `>= 40%` 合格机会捕获率一票否决；每满 `6` 个成熟簇或 `48` 小时自动生成候选策略并打擂晋升，无感热更新 `active_strategy.json`；配置**防乱亏 + 防装死双保险自动回滚**（实盘连亏 `2` 单 / `-2.0R` **或** 含踏空奖励总分 `<= -1.5` 立即退回上一稳态版并拉黑废案），并在 Web 看板实时展示进化考评台（`docs/dashboard/index.html`）。
 - **`[2026/11/26]`** 正式上线 **Strategy v5**（`single-pass-agent-v5.0`）：新增 `GeminiClient`（`gemini-4-hydrogen`, `thinkingLevel="low"`）主用 + `DeepSeekClient` 自动故障切换（`src/eventlens/gemini.py`）、`london/overlap` 流动性时段门控、因果 `1h/4h` 趋势与 `5m` 防追高硬风控、`T2_mid_swing` 保护（`14p SL / 24p TP / +10p->6p 移动锁盈 / 4h`）、修复 `"market-state-watch"` 复盘按纽约交易日重置并切换纯事件驱动唤醒。已在云端 `eventlens-demo-01` 实网验收后解除 `--kill-switch`，恢复受控 Demo 实测。
 - **`[2026/11/25]`** 按照 **[总指挥研究与工程蓝图 v2](docs/blueprint-v2_CN.md)**（[English](docs/blueprint-v2.md)）正式上线 **Stage A 三大工程交付物**：只读云端导出管线 `eventlens-shadow export-research`（`src/eventlens/research_lab.py`）、Web 看板第 3 个主 Tab **`Chart Lab（K 线标注台）`**，以及一键同步云端 14+ 天数据的 **[Google Colab 量化与 Reward 实验室](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)**。
@@ -123,7 +124,7 @@ EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**
 
 | 可信等级 | 当前已覆盖范围 |
 |---|---|
-| **离线验证（Offline-Verified）** | **`168` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`24 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 硬风控、自动进化算分与双回滚、反乌龟捕获门禁及只读导出管线 |
+| **离线验证（Offline-Verified）** | **`170` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`24 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 硬风控、自动进化算分与双回滚、反乌龟捕获门禁及只读导出管线 |
 | **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、`demo-reconcile`、有界 `demo-smoke`、`24×5` 连续 EUR/USD 报价与一手新闻 SQLite 沉淀（11 月 11 日至今）及 Strategy v5 受控 Demo 前向运行 |
 | **持续自动进化** | 云端 `eventlens-evolution.timer`（每 `30m` 结算、`-1.0x / -1.25x` T3 踏空倒扣、`>= 40%` 捕获一票否决、`6` 簇/`48h` Meta-Optimizer 打擂、无感热更新及 `2` 连亏 / `-1.5` 分自动回滚） |
 | **物理阻断（Hard-Blocked）** | 一切真实资金账户（Live）与实盘券商接口（代码与桥接器双层 `!Account.IsLive` 拦截） |
@@ -167,7 +168,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# 运行完整 CI 质量门禁（168 项测试通过）
+# 运行完整 CI 质量门禁（170 项测试通过）
 ruff check .
 ruff format --check .
 mypy src
@@ -241,7 +242,7 @@ eventlens/
 │   ├── dashboard/                   在线双语 PWA Web 看板、自动进化考评台与 Chart Lab
 │   └── research/                    云端预检审计、跨夜事故复盘与历史 FOMC 研究文档
 ├── configs/ & notebooks/            Stage A Colab 量化与 Reward 实验室及诊断 Notebook
-└── tests/                           168 项单元、协议、状态机、云端故障与自动进化测试
+└── tests/                           170 项单元、协议、状态机、云端故障与自动进化测试
 ```
 </details>
 
