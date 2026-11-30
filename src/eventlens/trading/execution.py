@@ -352,10 +352,11 @@ class SQLiteShadowLedger:
         self.stop_reason_provider: Callable[[datetime], str | None] | None = None
         self._lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
+        self.db = sqlite3.connect(self.path, timeout=15, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         try:
             with self._lock:
+                self.db.execute("PRAGMA busy_timeout=15000")
                 app_id = self.db.execute("PRAGMA application_id").fetchone()[0]
                 tables = self.db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
@@ -363,6 +364,7 @@ class SQLiteShadowLedger:
                 if app_id not in {0, APPLICATION_ID} or (app_id == 0 and tables):
                     raise ValueError("Not an EventLens shadow ledger database")
                 self.db.execute("PRAGMA foreign_keys=ON")
+                self.db.execute("PRAGMA journal_mode=WAL")
                 self.db.execute("PRAGMA synchronous=FULL")
                 self.db.executescript(
                     """
@@ -2028,9 +2030,10 @@ def inspect_shadow_ledger_readonly(
         db = sqlite3.connect(
             path.resolve().as_uri() + "?mode=ro",
             uri=True,
-            timeout=5,
+            timeout=15,
         )
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=15000")
     except sqlite3.Error as exc:
         return {
             "readonly": True,

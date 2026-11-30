@@ -22,7 +22,9 @@ apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   acl \
   ca-certificates \
+  gcc \
   git \
+  libc6-dev \
   python3 \
   python3-pip \
   python3-venv \
@@ -90,8 +92,13 @@ else
   echo "Preserved existing ${PWD_FILE} (enforced root:root, mode 0600, stripped ACLs)."
 fi
 
-echo "[6/6] Installing systemd units..."
+echo "[6/6] Installing systemd units, TCP keepalive preload & sysctl tuning..."
 chmod 0755 "${APP_DIR}/deploy/gcp/check_bridge_health.sh"
+chmod 0755 "${APP_DIR}/deploy/gcp/build_tcp_keepalive.sh"
+install -m 0644 "${APP_DIR}/deploy/gcp/99-eventlens-tcp.conf" \
+  /etc/sysctl.d/99-eventlens-tcp.conf
+sysctl --system >/dev/null || true
+bash "${APP_DIR}/deploy/gcp/build_tcp_keepalive.sh"
 install -m 0644 "${APP_DIR}/deploy/gcp/eventlens-ctrader-cli.service" \
   /etc/systemd/system/eventlens-ctrader-cli.service
 install -m 0644 "${APP_DIR}/deploy/gcp/eventlens-shadow-cli.service" \

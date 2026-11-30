@@ -179,8 +179,9 @@ def _open_ro(path: Path | None) -> sqlite3.Connection | None:
     if path is None or not path.is_file():
         return None
     try:
-        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=15000")
         return conn
     except sqlite3.Error:
         return None

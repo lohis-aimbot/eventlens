@@ -38,7 +38,14 @@ from eventlens.dashboard import (
     serve_dashboard,
 )
 from eventlens.deepseek import DeepSeekClient, ModelResponse
-from eventlens.quotes import BridgeQuote, BridgeStart, QuoteStore, is_fx_weekend_closed
+from eventlens.observer import ObserverStore
+from eventlens.quotes import (
+    BridgeQuote,
+    BridgeStart,
+    QuoteStore,
+    is_fx_daily_rollover_grace,
+    is_fx_weekend_closed,
+)
 from eventlens.runtime import (
     DeterministicTargetValidator,
     IntradayEventRuntime,
@@ -57,6 +64,7 @@ from eventlens.trading.agent import (
 )
 from eventlens.trading.ctrader_cli_broker import (
     BridgeWatchdogVerdict,
+    CTraderCliDemoBrokerAdapter,
     evaluate_bridge_watchdog,
 )
 from eventlens.trading.execution import ProtectiveExitPolicy, ShadowCostModel, SQLiteShadowLedger
@@ -630,6 +638,98 @@ def test_evaluate_bridge_watchdog_handles_zombie_cbot_stalls_weekend_and_safety_
     )
     assert verdict_refusal.should_restart is False
     assert verdict_refusal.reason == "safety_refusal_halt"
+
+    # 8. Daily NY 16:55-17:15 settlement lull & Sunday 17:00-17:15 reopen grace (EST & EDT)
+    ny = ZoneInfo("America/New_York")
+    # Wednesday EST (Nov 25, 2026) 16:55 - 17:14 NY => True; 17:16 NY => False
+    t_rollover_est = datetime(2026, 11, 25, 17, 4, tzinfo=ny).astimezone(UTC)  # 22:04 UTC
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 25, 16, 54, tzinfo=ny)) is False
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 25, 16, 55, tzinfo=ny)) is True
+    assert is_fx_daily_rollover_grace(t_rollover_est) is True
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 25, 17, 14, tzinfo=ny)) is True
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 25, 17, 16, tzinfo=ny)) is False
+    # EDT (Jul 15, 2026)
+    assert (
+        is_fx_daily_rollover_grace(datetime(2026, 7, 15, 17, 4, tzinfo=ny).astimezone(UTC)) is True
+    )
+    assert (
+        is_fx_daily_rollover_grace(datetime(2026, 7, 15, 17, 16, tzinfo=ny).astimezone(UTC))
+        is False
+    )
+    # Sunday reopen grace 17:00-17:15 NY; Friday 17:04 NY is weekend close, not daily rollover
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 22, 17, 5, tzinfo=ny)) is True
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 22, 17, 16, tzinfo=ny)) is False
+    assert is_fx_daily_rollover_grace(datetime(2026, 11, 20, 17, 4, tzinfo=ny)) is False
+
+    # During daily rollover grace, fresh reconcile heartbeat + stale quotes suppresses restart,
+    # whereas stale reconcile heartbeat STILL triggers restart!
+    b_rollover = tmp_path / "rollover"
+    b_rollover.mkdir()
+    exec_ro = b_rollover / "execution-events.jsonl"
+    exec_ro.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "kind": "reconcile_snapshot",
+                "emitted_at": (t_rollover_est - timedelta(seconds=10)).isoformat(),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    os.utime(exec_ro, ((t_rollover_est - timedelta(seconds=10)).timestamp(),) * 2)
+    q_ro = b_rollover / "quotes-2222.jsonl"
+    q_ro.write_text(json.dumps({"kind": "quote", "bid": "1.1000"}) + "\n", encoding="utf-8")
+    os.utime(q_ro, ((t_rollover_est - timedelta(seconds=350)).timestamp(),) * 2)
+
+    verdict_rollover = evaluate_bridge_watchdog(
+        b_rollover,
+        now_utc=t_rollover_est,
+        service_active_since=t_rollover_est - timedelta(hours=2),
+    )
+    assert verdict_rollover.should_restart is False
+    assert verdict_rollover.reason == "fx_daily_rollover_grace"
+
+    os.utime(exec_ro, ((t_rollover_est - timedelta(seconds=200)).timestamp(),) * 2)
+    verdict_rollover_hung = evaluate_bridge_watchdog(
+        b_rollover,
+        now_utc=t_rollover_est,
+        service_active_since=t_rollover_est - timedelta(hours=2),
+    )
+    assert verdict_rollover_hung.should_restart is True
+    assert verdict_rollover_hung.reason == "stale_reconcile_heartbeat"
+
+
+def test_sqlite_stores_enable_wal_and_busy_timeout(tmp_path: Path) -> None:
+    qs = QuoteStore(tmp_path / "quotes.sqlite")
+    rs = SQLiteRuntimeStore(tmp_path / "runtime.sqlite")
+    sl = SQLiteShadowLedger(tmp_path / "shadow.sqlite")
+    obs = ObserverStore(tmp_path / "observer.sqlite")
+    ba = CTraderCliDemoBrokerAdapter(
+        state_db_path=tmp_path / "broker.sqlite",
+        bridge_dir=tmp_path / "bridge",
+    )
+    try:
+        for store in (qs, rs, sl, obs, ba):
+            jm = str(store.db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            bt = int(store.db.execute("PRAGMA busy_timeout").fetchone()[0])
+            assert jm == "wal"
+            assert bt == 15000
+
+        qs_ro = QuoteStore(tmp_path / "quotes.sqlite", readonly=True)
+        obs_ro = ObserverStore(tmp_path / "observer.sqlite", readonly=True)
+        try:
+            assert int(qs_ro.db.execute("PRAGMA busy_timeout").fetchone()[0]) == 15000
+            assert int(obs_ro.db.execute("PRAGMA busy_timeout").fetchone()[0]) == 15000
+        finally:
+            qs_ro.close()
+            obs_ro.close()
+    finally:
+        ba.close()
+        obs.close()
+        sl.close()
+        rs.close()
+        qs.close()
 
 
 def test_is_fx_weekend_closed_and_48h_bridge_and_quote_failure_pruning(tmp_path: Path) -> None:

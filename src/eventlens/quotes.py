@@ -67,6 +67,18 @@ def is_fx_weekend_closed(ts: datetime) -> bool:
     return False
 
 
+def is_fx_daily_rollover_grace(ts: datetime) -> bool:
+    """Return True during the daily NY 16:55-17:15 settlement lull and Sun 17:00-17:15 reopen."""
+    ny = utc(ts).astimezone(_NY_TZ)
+    wd = ny.weekday()
+    ny_mins = ny.hour * 60 + ny.minute
+    if wd in (0, 1, 2, 3):
+        return (16 * 60 + 55) <= ny_mins < (17 * 60 + 15)
+    if wd == 6:
+        return (17 * 60) <= ny_mins < (17 * 60 + 15)
+    return False
+
+
 class BridgeStart(Contract):
     version: Literal[1]
     kind: Literal["start"]
@@ -178,11 +190,12 @@ class QuoteStore:
         self.db = sqlite3.connect(
             self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rwc"),
             uri=True,
-            timeout=10,
+            timeout=15,
             check_same_thread=False,
         )
         self.db.row_factory = sqlite3.Row
         try:
+            self.db.execute("PRAGMA busy_timeout=15000")
             app = self.db.execute("PRAGMA application_id").fetchone()[0]
             tables = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             if app not in {0, self.APPLICATION_ID} or (app == 0 and (tables or readonly)):
@@ -194,6 +207,7 @@ class QuoteStore:
                 raise ValueError("Unsupported quote database version")
             self.db.execute("PRAGMA foreign_keys=ON")
             if not readonly:
+                self.db.execute("PRAGMA journal_mode=WAL")
                 self.db.execute("PRAGMA synchronous=FULL")
                 self.db.executescript(
                     """

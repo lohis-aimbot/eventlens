@@ -55,8 +55,8 @@ namespace cAlgo.Robots
         [Parameter("Max disconnect seconds (0=disable)", DefaultValue = 90, MinValue = 0, MaxValue = 3600)]
         public int MaxDisconnectSeconds { get; set; } = 90;
 
-        [Parameter("Max open-market tick stall seconds (0=disable)", DefaultValue = 600, MinValue = 0, MaxValue = 7200)]
-        public int MaxIdleTickSeconds { get; set; } = 600;
+        [Parameter("Max open-market tick stall seconds (0=disable)", DefaultValue = 1200, MinValue = 0, MaxValue = 7200)]
+        public int MaxIdleTickSeconds { get; set; } = 1200;
 
         private StreamWriter? _quoteWriter;
         private StreamWriter? _execWriter;
@@ -344,6 +344,35 @@ namespace cAlgo.Robots
             FlushPendingIfDue();
         }
 
+        private static bool IsInDailyRolloverGraceUtc(DateTime utcNow)
+        {
+            try
+            {
+                var nyTz = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+                var utc = utcNow.Kind == DateTimeKind.Utc
+                    ? utcNow
+                    : DateTime.SpecifyKind(utcNow, DateTimeKind.Utc);
+                var ny = TimeZoneInfo.ConvertTimeFromUtc(utc, nyTz);
+                var nyMins = ny.Hour * 60 + ny.Minute;
+                if (ny.DayOfWeek == DayOfWeek.Monday ||
+                    ny.DayOfWeek == DayOfWeek.Tuesday ||
+                    ny.DayOfWeek == DayOfWeek.Wednesday ||
+                    ny.DayOfWeek == DayOfWeek.Thursday)
+                {
+                    return nyMins >= (16 * 60 + 55) && nyMins < (17 * 60 + 15);
+                }
+                if (ny.DayOfWeek == DayOfWeek.Sunday)
+                {
+                    return nyMins >= (17 * 60) && nyMins < (17 * 60 + 15);
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void TriggerWatchdogExit(string reason, double elapsedSeconds)
         {
             _enabled = false;
@@ -385,7 +414,9 @@ namespace cAlgo.Robots
             if (_disconnectElapsed.IsRunning)
                 _disconnectElapsed.Reset();
 
-            if (Symbol.MarketHours != null && Symbol.MarketHours.IsOpened())
+            if (Symbol.MarketHours != null &&
+                Symbol.MarketHours.IsOpened() &&
+                !IsInDailyRolloverGraceUtc(DateTime.UtcNow))
             {
                 if (!_idleTickElapsed.IsRunning)
                     _idleTickElapsed.Restart();

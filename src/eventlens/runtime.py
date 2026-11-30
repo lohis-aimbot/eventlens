@@ -210,9 +210,11 @@ class SQLiteRuntimeStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._write_seq = 0
-        self.db = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
+        self.db = sqlite3.connect(self.path, timeout=15, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         with self._lock, self.db:
+            self.db.execute("PRAGMA busy_timeout=15000")
+            self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.executescript(
@@ -995,8 +997,9 @@ def inspect_runtime_store_readonly(path: Path) -> dict[str, Any]:
         conn = sqlite3.connect(
             resolved.as_uri() + "?mode=ro",
             uri=True,
-            timeout=5,
+            timeout=15,
         )
+        conn.execute("PRAGMA busy_timeout=15000")
     except sqlite3.Error as exc:
         err_summary = dict(empty_summary)
         err_summary["runner"] = {"status": "readonly_open_failed"}

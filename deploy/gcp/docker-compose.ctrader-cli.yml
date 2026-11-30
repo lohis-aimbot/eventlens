@@ -33,11 +33,17 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
+      LD_PRELOAD: /algo/libtcpkeepalive.so
       DOTNET_CLI_HOME: /tmp/ctrader-cli-dotnet
       NUGET_PACKAGES: /tmp/ctrader-cli-nuget
       XDG_CONFIG_HOME: /tmp/ctrader-cli-xdg-config
       XDG_DATA_HOME: /tmp/ctrader-cli-xdg-data
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    sysctls:
+      net.ipv4.tcp_keepalive_time: "25"
+      net.ipv4.tcp_keepalive_intvl: "10"
+      net.ipv4.tcp_keepalive_probes: "4"
+      net.ipv4.tcp_mtu_probing: "1"
     volumes:
       - /var/lib/eventlens/algo:/algo:ro
       - /var/lib/eventlens/bridge:/bridge
@@ -65,9 +71,15 @@ services:
       - "--ExpectedAccountCurrency=${CTRADER_EXPECTED_ACCOUNT_CURRENCY:-USD}"
       - "--ReconcileIntervalSeconds=15"
       - "--MaxDisconnectSeconds=90"
-      - "--MaxIdleTickSeconds=600"
+      - "--MaxIdleTickSeconds=1200"
     logging:
       driver: json-file
       options:
         max-size: "25m"
         max-file: "4"
+
+networks:
+  default:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: "1460"

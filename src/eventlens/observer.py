@@ -442,9 +442,10 @@ class ObserverStore:
         if not readonly:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         uri = self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rwc")
-        self.db = sqlite3.connect(uri, uri=True, timeout=10, check_same_thread=False)
+        self.db = sqlite3.connect(uri, uri=True, timeout=15, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         try:
+            self.db.execute("PRAGMA busy_timeout=15000")
             app_id = self.db.execute("PRAGMA application_id").fetchone()[0]
             tables = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             if app_id not in {0, APPLICATION_ID} or (app_id == 0 and (tables or readonly)):
@@ -456,6 +457,7 @@ class ObserverStore:
                 raise ValueError("Unsupported observer database version")
             self.db.execute("PRAGMA foreign_keys=ON")
             if not readonly:
+                self.db.execute("PRAGMA journal_mode=WAL")
                 self.db.execute("PRAGMA synchronous=FULL")
                 self.db.executescript(
                     """

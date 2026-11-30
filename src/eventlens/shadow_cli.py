@@ -145,9 +145,10 @@ def _build_objective_diagnostics(
                 cand_sh = sqlite3.connect(
                     shadow_db.resolve().as_uri() + "?mode=ro",
                     uri=True,
-                    timeout=5,
+                    timeout=15,
                 )
                 cand_sh.row_factory = sqlite3.Row
+                cand_sh.execute("PRAGMA busy_timeout=15000")
                 sh_app = cand_sh.execute("PRAGMA application_id").fetchone()[0]
                 sh_tables = {
                     str(r["name"])
@@ -182,8 +183,9 @@ def _build_objective_diagnostics(
                 mem_conn = sqlite3.connect(
                     memory_db.resolve().as_uri() + "?mode=ro",
                     uri=True,
-                    timeout=5,
+                    timeout=15,
                 )
+                mem_conn.execute("PRAGMA busy_timeout=15000")
             except sqlite3.Error:
                 mem_conn = None
 
@@ -192,9 +194,10 @@ def _build_objective_diagnostics(
                 cand_obs = sqlite3.connect(
                     observer_db.resolve().as_uri() + "?mode=ro",
                     uri=True,
-                    timeout=5,
+                    timeout=15,
                 )
                 cand_obs.row_factory = sqlite3.Row
+                cand_obs.execute("PRAGMA busy_timeout=15000")
                 app_id = cand_obs.execute("PRAGMA application_id").fetchone()[0]
                 if app_id == OBSERVER_APPLICATION_ID:
                     obs_conn = cand_obs
@@ -838,9 +841,10 @@ def _load_source_health_readonly(
         conn = sqlite3.connect(
             observer_db.resolve().as_uri() + "?mode=ro",
             uri=True,
-            timeout=5,
+            timeout=15,
         )
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=15000")
         app_id = conn.execute("PRAGMA application_id").fetchone()[0]
         if app_id != OBSERVER_APPLICATION_ID:
             return []
@@ -1036,8 +1040,9 @@ def _resolve_cli_demo_state_db(args: argparse.Namespace) -> Path:
         conn = sqlite3.connect(
             shadow_db_path.resolve().as_uri() + "?mode=ro",
             uri=True,
-            timeout=5,
+            timeout=15,
         )
+        conn.execute("PRAGMA busy_timeout=15000")
         try:
             app_id = int(conn.execute("PRAGMA application_id").fetchone()[0])
         finally:
@@ -1153,6 +1158,8 @@ async def _run_demo_smoke(
                 "max_volume_eur": Decimal(volume_units),
                 "block_unverified_decision_evidence": False,
                 "require_verified_decision_evidence": False,
+                "allowed_entry_sessions": None,
+                "entry_cutoff_minutes_before_close": 0,
             }
         )
         engine = CTraderCliDemoExecutionEngine(

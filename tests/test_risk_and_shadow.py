@@ -2607,7 +2607,10 @@ def test_two_phase_stop_drain_quote_outage_unclosed_risk_and_restart_handoff(tmp
     mem_db = tmp_path / "drain_mem.sqlite"
     memory = SQLiteThesisMemory(mem_db, clock=lambda: now, allow_targets=True)
     state_store = SQLiteRuntimeStore(shd_db)
-    risk = RiskPolicy.pepperstone_razor_200()
+    risk = RiskPolicy.pepperstone_razor_200(
+        allowed_entry_sessions=None,
+        entry_cutoff_minutes_before_close=0,
+    )
     exit_pol = ProtectiveExitPolicy.pepperstone_razor_200(max_holding_seconds=1)
     ledger = SQLiteShadowLedger(
         shd_db,

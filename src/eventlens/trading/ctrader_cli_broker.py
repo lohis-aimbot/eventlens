@@ -335,12 +335,15 @@ class CTraderCliDemoBrokerAdapter:
         self._halted_reason: str | None = None
         self._manual_unlock_required = False
 
-        self.db = sqlite3.connect(self.state_db_path, check_same_thread=False)
+        self.db = sqlite3.connect(self.state_db_path, timeout=15, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self._init_db()
 
     def _init_db(self) -> None:
         with self._lock, self.db:
+            self.db.execute("PRAGMA busy_timeout=15000")
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=FULL")
             # Migrate legacy single-column event_seq table if encountered on an old scratch DB
             ev_cols = {
                 str(r["name"])
@@ -3574,7 +3577,7 @@ def evaluate_bridge_watchdog(
     max_quote_age_seconds: float = 300.0,
 ) -> BridgeWatchdogVerdict:
     """Evaluate cTrader CLI bridge file liveness and fail safe on safety refusals."""
-    from ..quotes import is_fx_weekend_closed
+    from ..quotes import is_fx_daily_rollover_grace, is_fx_weekend_closed
 
     now_dt = now_utc.replace(tzinfo=UTC) if now_utc.tzinfo is None else now_utc.astimezone(UTC)
     active_dt = (
@@ -3659,6 +3662,11 @@ def evaluate_bridge_watchdog(
     if reconcile_age_seconds is None or reconcile_age_seconds > max_reconcile_age_seconds:
         return BridgeWatchdogVerdict(
             True, "stale_reconcile_heartbeat", reconcile_age_seconds, quote_age_seconds
+        )
+
+    if is_fx_daily_rollover_grace(now_dt):
+        return BridgeWatchdogVerdict(
+            False, "fx_daily_rollover_grace", reconcile_age_seconds, quote_age_seconds
         )
 
     if quote_age_seconds is None or quote_age_seconds > max_quote_age_seconds:
