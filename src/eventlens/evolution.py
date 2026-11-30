@@ -1405,18 +1405,6 @@ async def run_evolution_tick(
             save_active_strategy_atomic(active_strategy_path, active)
 
         # Phase 2: Causal settlement of matured london/overlap events within trailing 21d quotes
-        bars_m1: list[dict[str, Any]] = []
-        bars_m5: list[dict[str, Any]] = []
-        algo_markers: list[dict[str, Any]] = []
-        if quotes_db.is_file():
-            agg = aggregate_quote_bars(quotes_db, symbol="EURUSD", basis="live_poll", days=21)
-            bars_m1 = agg["bars_m1"]
-            bars_m5 = agg["bars_m5"]
-            algo_markers = detect_optimal_entries(bars_m1, bars_m5)
-        m1_ts = [int(b["t"]) for b in bars_m1]
-        marker_ts = [int(m["t"]) for m in algo_markers]
-        last_bar_ts = m1_ts[-1] if m1_ts else 0
-
         raw_rows = _load_runtime_candidates_for_settlement(shadow_db)
         raw_by_id = {str(r["event_id"]): r for r in raw_rows}
         min_future_bars_req = max(7200, min(int(maturity_seconds), 14400))
@@ -1426,10 +1414,50 @@ async def run_evolution_tick(
             for r in store.db.execute("SELECT * FROM scored_events").fetchall()
         }
 
+        bars_m1: list[dict[str, Any]] = []
+        bars_m5: list[dict[str, Any]] = []
+        algo_markers: list[dict[str, Any]] = []
+        m1_ts: list[int] = []
+        marker_ts: list[int] = []
+        last_bar_ts = 0
+        bars_loaded = False
+
+        def _load_bars_and_markers() -> None:
+            nonlocal bars_m1, bars_m5, algo_markers, m1_ts, marker_ts, last_bar_ts, bars_loaded
+            if bars_loaded:
+                return
+            bars_loaded = True
+            if not quotes_db.is_file():
+                return
+            agg = aggregate_quote_bars(quotes_db, symbol="EURUSD", basis="live_poll", days=21)
+            bars_m1 = agg["bars_m1"]
+            bars_m5 = agg["bars_m5"]
+            algo_markers = detect_optimal_entries(bars_m1, bars_m5)
+            m1_ts = [int(b["t"]) for b in bars_m1]
+            marker_ts = [int(m["t"]) for m in algo_markers]
+            last_bar_ts = m1_ts[-1] if m1_ts else 0
+
+        has_unsettled_matured = False
+        for r in raw_rows:
+            if _is_operator_halt(r):
+                continue
+            ev_id, ev_dt, _, _, _, _, _ = _parse_event_metrics(r)
+            if ev_dt is None:
+                continue
+            ev_ts = int(ev_dt.timestamp())
+            if classify_fx_session(ev_dt) not in ("london", "overlap"):
+                continue
+            if ev_id not in existing_scored and (now_ts - ev_ts) >= maturity_seconds:
+                has_unsettled_matured = True
+                break
+
         staged_for_dedup: list[dict[str, Any]] = []
         newly_settled_count = 0
 
-        if bars_m1:
+        if has_unsettled_matured and quotes_db.is_file():
+            _load_bars_and_markers()
+
+        if has_unsettled_matured and bars_m1:
             # First retain existing settled events not overridden
             seen_events: set[str] = set()
             for r in raw_rows:
@@ -1579,7 +1607,7 @@ async def run_evolution_tick(
                         }
                     )
 
-        if staged_for_dedup:
+        if staged_for_dedup and newly_settled_count > 0:
             deduped = apply_event_cluster_dedup(staged_for_dedup, cluster_window_sec=300)
             to_upsert: list[dict[str, Any]] = []
             for row in deduped:
@@ -1745,6 +1773,7 @@ async def run_evolution_tick(
             store.record_run(summary)
             return summary
 
+        _load_bars_and_markers()
         slice_items = _select_arena_slice(
             settled_rows=all_settled,
             raw_by_id=raw_by_id,

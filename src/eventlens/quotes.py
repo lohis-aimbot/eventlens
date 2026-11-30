@@ -208,7 +208,7 @@ class QuoteStore:
             self.db.execute("PRAGMA foreign_keys=ON")
             if not readonly:
                 self.db.execute("PRAGMA journal_mode=WAL")
-                self.db.execute("PRAGMA synchronous=FULL")
+                self.db.execute("PRAGMA synchronous=NORMAL")
                 self.db.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS quote_sessions (

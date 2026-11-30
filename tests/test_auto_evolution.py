@@ -770,3 +770,61 @@ def test_legacy_pre_v5_and_kill_switch_events_excluded_from_live_v5_scorecard(
     with sqlite3.connect(evo_db) as conn:
         ids = [r[0] for r in conn.execute("SELECT event_id FROM scored_events").fetchall()]
         assert ids == ["ev-legacy-v41"]
+
+
+def test_run_evolution_tick_skips_quote_scan_when_all_matured_settled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime(2026, 11, 20, 11, 0, tzinfo=UTC)
+    q_db = _make_quotes_db_with_move(
+        tmp_path / "live-quotes.sqlite",
+        start=start,
+        bars_count=420,
+        move_start_min=60,
+        move_pips_total=28.0,
+    )
+    shd_db = tmp_path / "shadow-ledger.sqlite"
+    evo_db = tmp_path / "evolution.sqlite"
+    active_json = tmp_path / "active_strategy.json"
+
+    _seed_runtime_event(
+        shd_db,
+        event_id="ev-v5-settled",
+        ts=start + timedelta(minutes=60),
+        headline="ECB surprise hawkish signal",
+        action="HOLD",
+        direction="flat",
+        prompt_version="single-pass-agent-v5.0",
+    )
+
+    first = asyncio.run(
+        run_evolution_tick(
+            evolution_db=evo_db,
+            active_strategy_path=active_json,
+            shadow_db=shd_db,
+            quotes_db=q_db,
+            maturity_seconds=14400,
+            clock=lambda: start + timedelta(hours=6),
+        )
+    )
+    assert first["newly_scored_events"] == 1
+    assert first["matured_clusters_total"] == 1
+    assert first["cumulative_reward_score"] < 0.0
+
+    def _forbid_quote_scan(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("should not scan quotes when no unsettled matured events")
+
+    monkeypatch.setattr("eventlens.evolution.aggregate_quote_bars", _forbid_quote_scan)
+    second = asyncio.run(
+        run_evolution_tick(
+            evolution_db=evo_db,
+            active_strategy_path=active_json,
+            shadow_db=shd_db,
+            quotes_db=q_db,
+            maturity_seconds=14400,
+            clock=lambda: start + timedelta(hours=6, minutes=30),
+        )
+    )
+    assert second["newly_scored_events"] == 0
+    assert second["matured_clusters_total"] == 1
+    assert second["cumulative_reward_score"] == first["cumulative_reward_score"]

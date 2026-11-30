@@ -23,6 +23,8 @@ ExecStart=/opt/eventlens/.venv/bin/eventlens-shadow evolve-tick \
 ExecStartPost=/bin/bash /opt/eventlens/deploy/gcp/publish_dashboard_snapshot.sh running
 
 TimeoutStartSec=300
+Nice=15
+IOSchedulingClass=idle
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

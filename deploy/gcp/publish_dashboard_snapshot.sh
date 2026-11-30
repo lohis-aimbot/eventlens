@@ -21,7 +21,7 @@ REPO_DIR="${EXPORT_DIR}/repo"
 SSH_KEY="${STATE_DIR}/.ssh/dashboard_deploy_ed25519"
 PYTHON_CLI="/opt/eventlens/.venv/bin/eventlens-shadow"
 FORCE_RESEARCH_EXPORT="${FORCE_RESEARCH_EXPORT:-0}"
-RESEARCH_REFRESH_SECONDS="${RESEARCH_REFRESH_SECONDS:-900}"
+RESEARCH_REFRESH_SECONDS="${RESEARCH_REFRESH_SECONDS:-3600}"
 
 if [[ ! -f "${SSH_KEY}" ]]; then
   echo "Deploy SSH key missing at ${SSH_KEY}; skipping dashboard push." >&2
@@ -29,6 +29,13 @@ if [[ ! -f "${SSH_KEY}" ]]; then
 fi
 
 mkdir -p "${EXPORT_DIR}"
+
+LOCK_FILE="${EXPORT_DIR}/.publish.lock"
+exec 9>"${LOCK_FILE}"
+if ! flock -w 120 9; then
+  echo "Dashboard publish lock busy after 120s; skipping overlapping run." >&2
+  exit 0
+fi
 
 "${PYTHON_CLI}" export-dashboard \
   --shadow-db "${STATE_DIR}/data/shadow-ledger.sqlite" \
