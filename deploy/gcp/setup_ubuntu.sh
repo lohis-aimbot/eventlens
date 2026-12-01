@@ -97,7 +97,7 @@ chmod 0755 "${APP_DIR}/deploy/gcp/check_bridge_health.sh"
 chmod 0755 "${APP_DIR}/deploy/gcp/build_tcp_keepalive.sh"
 install -m 0644 "${APP_DIR}/deploy/gcp/99-eventlens-tcp.conf" \
   /etc/sysctl.d/99-eventlens-tcp.conf
-sysctl --system >/dev/null || true
+sysctl -p /etc/sysctl.d/99-eventlens-tcp.conf >/dev/null
 bash "${APP_DIR}/deploy/gcp/build_tcp_keepalive.sh"
 install -m 0644 "${APP_DIR}/deploy/gcp/eventlens-ctrader-cli.service" \
   /etc/systemd/system/eventlens-ctrader-cli.service
