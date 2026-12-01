@@ -398,10 +398,29 @@
     }
 
     .dec-rationale {
-      font-size: 13.5px; color: var(--ink-2); line-height: 1.62;
-      background: var(--surface-2); padding: 11px 13px;
+      font-size: 13.5px; color: var(--ink-1); line-height: 1.58;
+      background: var(--surface-2); padding: 10px 13px;
       border-radius: var(--r-md); border: 1px solid var(--border);
+      border-left: 3px solid var(--border-strong);
     }
+    .dec-rationale.long { border-left-color: var(--green); }
+    .dec-rationale.short { border-left-color: var(--red); }
+    .dec-rationale.close { border-left-color: var(--amber); }
+
+    .fb-grid { display: flex; flex-direction: column; gap: 8px; }
+    .fb-row {
+      display: grid; grid-template-columns: 82px 1fr; gap: 10px; align-items: baseline;
+      font-size: 12.5px; line-height: 1.55;
+    }
+    .fb-k { font-size: 11.5px; font-weight: 650; color: var(--ink-3); }
+    .fb-v { color: var(--ink-1); word-break: break-word; }
+    .raw-note {
+      margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--border);
+      font-size: 12px; color: var(--ink-3);
+    }
+    .raw-note summary { cursor: pointer; font-weight: 600; color: var(--ink-3); user-select: none; }
+    .raw-note summary:hover { color: var(--ink-1); }
+    .raw-note .cot-pre { margin-top: 8px; font-size: 12px; color: var(--ink-2); max-height: 220px; }
 
     .traj-row {
       display: flex; align-items: center; justify-content: space-between;
@@ -742,7 +761,7 @@
       <div class="seg-control" role="tablist">
         <button class="seg-btn active" id="tabBtnDecisions" type="button">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          <span data-i18n="tabDecisions">实时决策与思考链</span>
+          <span data-i18n="tabDecisions">实时决策与反馈</span>
         </button>
         <button class="seg-btn" id="tabBtnReports" type="button">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
@@ -811,8 +830,8 @@
           <span class="hero-jump-hint" id="heroPosJumpHint" data-i18n="jumpToEntryLogic" hidden>查看开仓逻辑 ↓</span>
         </div>
         <div class="rr-ruler" id="posRuler">
-          <div class="rr-bar"><div class="rr-sl"></div><div class="rr-tp"></div></div>
-          <div class="rr-labels mono" id="posRulerLabels"><span>SL -14p</span><span>1 : 3 R:R</span><span>TP +42p</span></div>
+          <div class="rr-bar"><div class="rr-sl"></div><div class="rr-tp" id="posRrTpBar" style="flex:1.85"></div></div>
+          <div class="rr-labels mono" id="posRulerLabels"><span>SL -14p</span><span>1 : 1.9 R:R</span><span>TP +26p</span></div>
         </div>
       </div>
 
@@ -844,7 +863,7 @@
             <span class="regime-title" data-i18n="regimeTitle">Market State Card · 当前宏观状态卡</span>
             <span class="pill" id="biasChip">—</span>
             <span class="pill blue mono" id="watchChip" hidden>—</span>
-            <span class="pill mono" id="modelChip">deepseek-reasoner</span>
+            <span class="pill mono" id="modelChip">gemini-4-hydrogen</span>
           </div>
           <div class="regime-note" id="stateNoteText">—</div>
         </div>
@@ -976,7 +995,7 @@
         <div class="panel-head">
           <div>
             <div class="panel-title" id="tradeTblTitle">—</div>
-            <div class="panel-sub" data-i18n="tradeTblSub">每笔成交均可一键跳回当时触发开仓的 DeepSeek 完整思考链</div>
+            <div class="panel-sub" data-i18n="tradeTblSub">每笔成交均可一键查看当时触发开仓的大模型反馈与新闻原文</div>
           </div>
         </div>
         <div class="table-wrap">
@@ -1089,8 +1108,8 @@
 
       const I18N = {
         zh: {
-          pageTitle: "EventLens · 实时推理看板与每日报表",
-          tabDecisions: "实时决策与思考链",
+          pageTitle: "EventLens · 实时决策看板与每日报表",
+          tabDecisions: "实时决策与反馈",
           tabReports: "每日量化报表",
           vmLive: "云端实盘运行",
           vmSleep: "周末休眠省电中",
@@ -1115,7 +1134,7 @@
           fltTrade: "开 / 平仓信号",
           fltHold: "观望 HOLD",
           fltRej: "风控拦截",
-          searchPlaceholder: "搜索新闻标题、思考链或决策理由…",
+          searchPlaceholder: "搜索新闻标题、模型反馈或风控原因…",
           loadingText: "正在同步云端最新决策日志…",
           emptyDecs: "当前筛选条件下暂无 AI 精评记录。",
           showIgnoredBtn: "显示全部决策（含忽略项）",
@@ -1140,9 +1159,9 @@
           showAllDays: "显示全部日期",
           dailyTblTitle: "每日量化结算汇总表",
           dailyTblSub: "点击任意交易日可筛选下方成交通道",
-          tradeTblAll: "交易流水与思考链溯源",
-          tradeTblDay: "交易流水与溯源",
-          tradeTblSub: "每笔成交均可一键跳回当时触发开仓的 AI 完整思考链",
+          tradeTblAll: "交易流水与模型反馈",
+          tradeTblDay: "交易流水与模型反馈",
+          tradeTblSub: "每笔成交均可一键查看当时触发开仓的大模型反馈与新闻原文",
           evoTitle: "自动进化与反缩头乌龟考评台",
           evoScoreLbl: "累计 Net-R 奖励分",
           evoCapLbl: "合格机会捕获率",
@@ -1181,19 +1200,22 @@
           riskTargetRejected: "校验拦截",
           riskNoTrade: "未下单",
           lotUnit: "手",
-          cotLabel: "思考链 CoT",
+          feedbackLabel: "大模型反馈",
           wireLabel: "事件原文",
           riskPromptLabel: "风控与 Prompt",
-          expandBtn: "展开思维链与原文",
+          expandBtn: "查看详情",
           collapseBtn: "收起详情",
-          cotFallback: "该历史记录生成于切换 deepseek-reasoner 之前（旧版未保存独立思维链；启用 reasoner 后新事件均完整展示推理原文）。",
+          fbVerdictLbl: "核心判断",
+          fbRegimeLbl: "盘面状态",
+          fbRiskLbl: "风控核验",
+          fbRawToggle: "展开底层推理附注",
           riskNoExposure: "本轮未提出开/平仓目标，未消耗风险预算。",
           stageNames: ["全网新闻抓取", "AI 深度评估", "AI 提议交易", "硬风控放行"],
           stageSubs: ["前置规则自动降噪", "通读全文与多周期轨迹", "高确信催化信号", "进入 Demo / 账本执行"],
           kpis: ["累计已实现净盈亏", "总胜率", "获利因子 (PF)", "成交笔数 & 均持仓", "单日最佳 / 最差"],
           dailyCols: ["交易日 (NY)", "日初净值", "日净盈亏", "点数", "成交 / 胜负", "胜率", "AI 精评 / 提议 / 放行"],
-          tradeCols: ["结算 / 开仓时间", "方向 · 手数", "入场 → 出场价", "持仓时长", "点数", "净盈亏", "出场原因", "思考链溯源"],
-          jumpBtn: "查看开仓思考链 →",
+          tradeCols: ["结算 / 开仓时间", "方向 · 手数", "入场 → 出场价", "持仓时长", "点数", "净盈亏", "出场原因", "模型反馈"],
+          jumpBtn: "查看反馈 →",
           noTradeMsg: "当前周期暂无成交记录，系统仅在出现明确基本面催化剂与盘面共振时出手",
           footerNote: "移动端浏览器点「添加到主屏幕」即可作为免备案全屏小程序使用 · 数据已自动脱敏，不含密钥或隐私账号",
           triggerPrefix: "触价复评",
@@ -1255,7 +1277,7 @@
           fltTrade: "Trade Signals",
           fltHold: "HOLD",
           fltRej: "Risk Rejected",
-          searchPlaceholder: "Search headlines, Chain of Thought, or rationale…",
+          searchPlaceholder: "Search headlines, AI feedback, or risk notes…",
           loadingText: "Syncing cloud intelligence snapshot…",
           emptyDecs: "No AI-evaluated records match the current filter.",
           showIgnoredBtn: "Show All Decisions (incl. IGNORE)",
@@ -1280,9 +1302,9 @@
           showAllDays: "Show All Days",
           dailyTblTitle: "Daily Performance Summary",
           dailyTblSub: "Select any trading day row to filter the execution ledger below",
-          tradeTblAll: "Execution Ledger & CoT Traceability",
-          tradeTblDay: "Trades & CoT Trace",
-          tradeTblSub: "Click any execution to jump straight to its triggering AI Chain-of-Thought",
+          tradeTblAll: "Execution Ledger & AI Feedback",
+          tradeTblDay: "Trades & AI Feedback",
+          tradeTblSub: "Click any execution to inspect its triggering AI feedback & source wire",
           evoTitle: "Auto-Evolution & Anti-Turtle Scoreboard",
           evoScoreLbl: "Cumulative Net-R Reward",
           evoCapLbl: "Qualified Capture Rate",
@@ -1321,19 +1343,22 @@
           riskTargetRejected: "Target Invalid",
           riskNoTrade: "No Order",
           lotUnit: "lots",
-          cotLabel: "Chain of Thought",
+          feedbackLabel: "AI Feedback",
           wireLabel: "Source Wire",
           riskPromptLabel: "Risk & Prompt",
-          expandBtn: "Inspect CoT & Source Wire",
+          expandBtn: "View Details",
           collapseBtn: "Hide Details",
-          cotFallback: "Recorded under legacy fast mode prior to deepseek-reasoner switch; new events include full CoT reasoning.",
+          fbVerdictLbl: "Verdict",
+          fbRegimeLbl: "Market Note",
+          fbRiskLbl: "Risk Gate",
+          fbRawToggle: "Show raw reasoning note",
           riskNoExposure: "No target exposure change proposed; risk budget untouched.",
           stageNames: ["Raw Wires Scanned", "AI Deep Evaluations", "Actionable Signals", "Hard Risk Approved"],
           stageSubs: ["Pre-filter noise removal", "Full wire + multi-window tape", "Macro & momentum aligned", "Routed to Demo / Ledger"],
           kpis: ["Cumulative Net PnL", "Win Rate", "Profit Factor", "Trades & Avg Hold", "Best / Worst Session"],
           dailyCols: ["FX Day (NY)", "Start Equity", "Net PnL", "Net Pips", "Trades (W/L)", "Win Rate", "Eval / Signal / Approved"],
-          tradeCols: ["Time", "Side · Size", "Entry → Exit", "Duration", "Pips", "Net PnL", "Exit Reason", "CoT Lineage"],
-          jumpBtn: "Inspect CoT ↗",
+          tradeCols: ["Time", "Side · Size", "Entry → Exit", "Duration", "Pips", "Net PnL", "Exit Reason", "AI Feedback"],
+          jumpBtn: "Feedback ↗",
           noTradeMsg: "No executed trades in this slice — system waits selectively for substantive catalysts.",
           footerNote: "Add to Home Screen on iOS/Android for standalone app experience · Strictly sanitized (zero secrets/account IDs)",
           triggerPrefix: "Price Trigger",
@@ -1371,13 +1396,17 @@
       };
 
       const SOURCE_LABELS = {
+        investinglive_news: { zh: "investingLive 快讯", en: "investingLive Wire" },
         investinglive_fx: { zh: "investingLive 外汇", en: "investingLive FX" },
+        investinglive: { zh: "investingLive 快讯", en: "investingLive" },
         internal_stateful_review: { zh: "价格触发复评", en: "Price Trigger" },
+        internal_review: { zh: "触发复评", en: "Review Trigger" },
         forexfactory_calendar: { zh: "宏观经济日历", en: "Macro Calendar" },
         ecb_news: { zh: "欧洲央行公告", en: "ECB Official" },
         fed: { zh: "美联储官方", en: "Federal Reserve" },
         us_bea: { zh: "美国经济分析局", en: "US BEA" },
-        wallstreetcn_news: { zh: "华尔街见闻", en: "WallStreetCN" },
+        bls: { zh: "美国劳工统计局", en: "US BLS" },
+        eurostat: { zh: "欧盟统计局", en: "Eurostat" },
       };
 
       const qs = new URLSearchParams(location.search);
@@ -1595,7 +1624,7 @@
         const openTrade = (s.trades || []).find((tr) => tr.status === "open");
         if (openTrade) {
           state.expandedIds.add(`trade:${openTrade.trade_id}`);
-          state.drawerTab[`trade:${openTrade.trade_id}`] = "cot";
+          state.drawerTab[`trade:${openTrade.trade_id}`] = "feedback";
         }
         renderMainTrades(s);
         requestAnimationFrame(() => {
@@ -1705,6 +1734,12 @@
         el("msRealized").textContent = fmtSigned(realizedPnl, 2, " $");
         el("msFloor").textContent = eq > minFloor ? `+$${(eq - minFloor).toFixed(1)} ($${minFloor})` : `$${minFloor}`;
 
+        const slPips = Number(rp.stop_loss_pips || 14);
+        const tpPips = Number(rp.take_profit_pips || 26);
+        const rrRatio = slPips > 0 ? (tpPips / slPips) : 1.86;
+        const tpBarEl = el("posRrTpBar");
+        if (tpBarEl) tpBarEl.style.flex = rrRatio.toFixed(2);
+
         const pos = acc.open_position;
         const posCard = el("heroPosCard");
         if (pos) {
@@ -1717,7 +1752,7 @@
           const uPnl = Number(pos.unrealized_pnl_usd || 0);
           el("heroPos").className = `hero-val md tnum ${uPnl > 0 ? "pos" : uPnl < 0 ? "neg" : ""}`;
           el("heroPos").textContent = `${fmtSigned(uPnl, 2, " USD")}`;
-          el("posRulerLabels").innerHTML = `<span>SL ${pos.stop_loss ? Number(pos.stop_loss).toFixed(5) : "-14p"}</span><span>@ ${Number(pos.entry_price || 0).toFixed(5)}</span><span>TP ${pos.take_profit ? Number(pos.take_profit).toFixed(5) : "+42p"}</span>`;
+          el("posRulerLabels").innerHTML = `<span>SL ${pos.stop_loss ? Number(pos.stop_loss).toFixed(5) : `-${slPips}p`}</span><span>@ ${Number(pos.entry_price || 0).toFixed(5)}</span><span>TP ${pos.take_profit ? Number(pos.take_profit).toFixed(5) : `+${tpPips}p`}</span>`;
         } else {
           posCard.classList.remove("interactive");
           el("heroPosJumpHint").hidden = true;
@@ -1725,7 +1760,7 @@
           el("posChip").textContent = t("flatStatus");
           el("heroPos").className = "hero-val md tnum";
           el("heroPos").textContent = t("flatTitle");
-          el("posRulerLabels").innerHTML = `<span>SL -${rp.stop_loss_pips || 14}p</span><span>1 : 3 R:R (${Math.round((rp.max_holding_seconds || 18000) / 3600)}h)</span><span>TP +${rp.take_profit_pips || 42}p</span>`;
+          el("posRulerLabels").innerHTML = `<span>SL -${slPips}p</span><span>1 : ${rrRatio.toFixed(1)} R:R (${Math.round((rp.max_holding_seconds || 14400) / 3600)}h)</span><span>TP +${tpPips}p</span>`;
         }
 
         el("heroQuoteFig").innerHTML = renderPipettePrice(q.mid);
@@ -1940,7 +1975,8 @@
 
       function renderDrawerHtml(s, d, drawerKey) {
         if (!d || !state.expandedIds.has(drawerKey)) return "";
-        const activeSub = state.drawerTab[drawerKey] || "cot";
+        const rawSub = state.drawerTab[drawerKey] || "feedback";
+        const activeSub = rawSub === "cot" ? "feedback" : rawSub;
         const reasons = state.lang === "en"
           ? ((d.risk && d.risk.reasons_en && d.risk.reasons_en.length) ? d.risk.reasons_en : (d.risk && d.risk.reasons) || [])
           : ((d.risk && d.risk.reasons_zh && d.risk.reasons_zh.length) ? d.risk.reasons_zh : (d.risk && d.risk.reasons) || []);
@@ -1951,10 +1987,24 @@
 
         const promptBody = (s.system_prompts && s.system_prompts[d.prompt_version]) || "";
         let paneHtml = "";
-        if (activeSub === "cot") {
-          paneHtml = d.reasoning_content
-            ? `<div class="cot-pre">${esc(d.reasoning_content)}</div>`
-            : `<div class="cot-pre" style="color:var(--ink-3)">${esc(t("cotFallback"))}</div>`;
+        if (activeSub === "feedback") {
+          const card = d.market_state_card || null;
+          const cardLine = card
+            ? [card.market_state_note || "", card.watch_condition ? `⚡ ${card.watch_condition}` : ""].filter(Boolean).join(" · ")
+            : "";
+          const riskSummary = reasons.length ? reasons.join("；") : t("riskNoExposure");
+          const rawReasoning = (d.reasoning_content || "").trim();
+          const rawBlock = rawReasoning
+            ? `<details class="raw-note"><summary>${esc(t("fbRawToggle"))} (${rawReasoning.length})</summary><div class="cot-pre">${esc(rawReasoning)}</div></details>`
+            : "";
+          paneHtml = `
+            <div class="fb-grid">
+              <div class="fb-row"><span class="fb-k">${esc(t("fbVerdictLbl"))}</span><span class="fb-v">${esc(d.rationale || "—")}</span></div>
+              ${cardLine ? `<div class="fb-row"><span class="fb-k">${esc(t("fbRegimeLbl"))}</span><span class="fb-v">${esc(cardLine)}</span></div>` : ""}
+              <div class="fb-row"><span class="fb-k">${esc(t("fbRiskLbl"))}</span><span class="fb-v" style="color:var(--ink-2)">${esc(riskSummary)}</span></div>
+              ${rawBlock}
+            </div>
+          `;
         } else if (activeSub === "wire") {
           paneHtml = `<div class="cot-pre mono" style="font-size:12px;color:var(--ink-2)">${esc(d.raw_text || d.headline)}</div>`;
         } else {
@@ -1966,7 +2016,7 @@
         return `
           <div class="drawer">
             <div class="drawer-tabs">
-              <button class="drawer-tab ${activeSub === "cot" ? "active" : ""}" data-sub="${esc(drawerKey)}:cot" type="button">${esc(t("cotLabel"))} ${d.reasoning_tokens ? `(${d.reasoning_tokens})` : ""}</button>
+              <button class="drawer-tab ${activeSub === "feedback" ? "active" : ""}" data-sub="${esc(drawerKey)}:feedback" type="button">${esc(t("feedbackLabel"))}</button>
               <button class="drawer-tab ${activeSub === "wire" ? "active" : ""}" data-sub="${esc(drawerKey)}:wire" type="button">${esc(t("wireLabel"))}</button>
               <button class="drawer-tab ${activeSub === "risk" ? "active" : ""}" data-sub="${esc(drawerKey)}:risk" type="button">${esc(t("riskPromptLabel"))}</button>
             </div>
@@ -1982,7 +2032,7 @@
         el("decSearch").value = "";
         el("decFilters").querySelectorAll(".filter-pill").forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
         state.expandedIds.add(decId);
-        state.drawerTab[decId] = "cot";
+        state.drawerTab[decId] = "feedback";
         state.highlightDecisionId = decId;
         switchTab("decisions");
         renderDecisions(state.snapshot);
@@ -2089,15 +2139,15 @@
           const isDrawerOpen = state.expandedIds.has(drawerKey);
 
           const slStr = tr.stop_loss ? Number(tr.stop_loss).toFixed(5) : `-${rp.stop_loss_pips || 14}p`;
-          const tpStr = tr.take_profit ? Number(tr.take_profit).toFixed(5) : `+${rp.take_profit_pips || 42}p`;
-          const trailStr = `${rp.trailing_activation_pips ?? 8}/${rp.trailing_distance_pips ?? 6}p`;
+          const tpStr = tr.take_profit ? Number(tr.take_profit).toFixed(5) : `+${rp.take_profit_pips || 26}p`;
+          const trailStr = `${rp.trailing_activation_pips ?? 11}/${rp.trailing_distance_pips ?? 6}p`;
 
           const guardrailsHtml = isOpenPos
             ? `<div class="trade-guardrails mono">
                 <span class="pill red">SL ${esc(slStr)}</span>
                 <span class="pill blue">${esc(t("trailChipPrefix"))} +${esc(trailStr)}</span>
                 <span class="pill green">TP ${esc(tpStr)}</span>
-                <span class="pill">Max ${Math.round((rp.max_holding_seconds || 18000) / 3600)}h</span>
+                <span class="pill">Max ${Math.round((rp.max_holding_seconds || 14400) / 3600)}h</span>
               </div>`
             : "";
 
@@ -2107,9 +2157,10 @@
                   <div class="logic-head-left">
                     <span class="pill blue">${esc(t("entryLogicTag"))}</span>
                     <span class="pill">${esc(sourceLabel(entryDec.source || entryDec.source_type))}</span>
+                    ${entryDec.model_version ? `<span class="pill mono">${esc(entryDec.model_version)}</span>` : ""}
                     ${entryDec.review_meta ? `<span class="pill blue mono">⚡ ${esc(entryDec.review_meta.trigger_rule)}</span>` : ""}
                   </div>
-                  <span>${esc(fmtTime(entryDec.timestamp, true))}${entryDec.reasoning_tokens ? ` · ${entryDec.reasoning_tokens} CoT tok` : ""}</span>
+                  <span>${esc(fmtTime(entryDec.timestamp, true))}${entryDec.receipt_to_decision_ms ? ` · ${(entryDec.receipt_to_decision_ms / 1000).toFixed(1)}s` : ""}</span>
                 </div>
                 <div class="logic-headline">${esc(entryDec.headline)}</div>
                 <div class="logic-rationale">${esc(entryDec.rationale || "—")}</div>
@@ -2205,6 +2256,10 @@
           const isHl = state.highlightDecisionId && state.highlightDecisionId === d.decision_id;
           const [aTxt, aCls] = actionBadge(d);
           const [rTxt, rCls] = riskBadge(d);
+          const ratTone = d.portfolio_action === "SET_TARGET"
+            ? (d.target_direction === "long" ? "long" : "short")
+            : (d.portfolio_action === "CLOSE" ? "close" : "");
+          const fallbackModel = (s.model_config && s.model_config.model) || "gemini-4-hydrogen";
 
           return `
             <article class="card dec-card ${isHl ? "highlight" : ""}" id="dec-${esc(idKey)}">
@@ -2214,7 +2269,6 @@
                   ${d.review_meta ? `<span class="pill blue mono">⚡ ${esc(t("triggerPrefix"))}: ${esc(d.review_meta.trigger_rule)}</span>` : ""}
                   <span>${esc(fmtTime(d.timestamp, true))}</span>
                   ${d.receipt_to_decision_ms ? `<span>${(d.receipt_to_decision_ms / 1000).toFixed(1)}s</span>` : ""}
-                  ${d.reasoning_tokens ? `<span>${d.reasoning_tokens} CoT tok</span>` : ""}
                 </div>
                 <div class="dec-badges">
                   <span class="${aCls}">${esc(aTxt)}</span>
@@ -2222,13 +2276,13 @@
                 </div>
               </div>
               <div class="dec-headline">${esc(d.headline)}</div>
-              <div class="dec-rationale">${esc(d.rationale || "—")}</div>
+              <div class="dec-rationale ${ratTone}">${esc(d.rationale || "—")}</div>
               ${renderTrajectoryHtml(d.trajectory)}
               <div class="dec-footer">
                 <button class="drawer-btn" data-toggle="${esc(idKey)}" type="button">
                   ${isOpen ? `${esc(t("collapseBtn"))} ▲` : `${esc(t("expandBtn"))} ▼`}
                 </button>
-                <span class="mono" style="font-size:11px;color:var(--ink-4)">${esc(d.model_version || "deepseek-reasoner")}</span>
+                <span class="mono" style="font-size:11px;color:var(--ink-4)">${esc(d.model_version || fallbackModel)}</span>
               </div>
               ${renderDrawerHtml(s, d, idKey)}
             </article>

@@ -1522,3 +1522,57 @@ def test_slow_source_health_provider_runs_off_thread_before_post_market_refresh(
     finally:
         ledger.close()
         store.close()
+
+
+def test_dashboard_detects_gemini_model_without_env_and_uses_concise_feedback_ui(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Dashboard exporter detects active Gemini model from DB even with zero API keys in env."""
+    from eventlens.contracts import AgentDecision
+
+    for env_key in ("LLM_PROVIDER", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    mem_path = tmp_path / "mem.sqlite"
+    shd_path = tmp_path / "shadow.sqlite"
+    t0 = datetime(2026, 12, 1, 10, 2, 0, tzinfo=UTC)
+    mem = SQLiteThesisMemory(mem_path, clock=lambda: t0)
+    ev = Event(
+        event_id="investinglive:news:ez-cpi-test:r1",
+        source="investinglive_news",
+        source_type="news",
+        source_reference="https://investinglive.com/news/ez-cpi-test",
+        source_timestamp=t0 - timedelta(seconds=5),
+        received_timestamp=t0 - timedelta(seconds=2),
+        raw_text="Eurozone November flash CPI below consensus.",
+    )
+    dec = AgentDecision(
+        decision_id="dec-gemini-1",
+        event_id=ev.event_id,
+        based_on_memory_version=0,
+        based_on_snapshot_id="snap-1",
+        provider="gemini",
+        started_at=t0,
+        completed_at=t0,
+        valid_until=t0 + timedelta(minutes=5),
+        model_version="gemini-4-hydrogen",
+        prompt_version="single-pass-agent-v5.0+v5.2",
+        portfolio_action="HOLD",
+        strategy_hypothesis="fundamental_breakout",
+        rationale="欧元区通胀低于预期，短线已回落，等待反抽确认。",
+        reasoning_content=None,
+        reasoning_tokens=0,
+    )
+    asyncio.run(mem.record_event(ev))
+    asyncio.run(mem.commit(dec))
+
+    snap = build_dashboard_snapshot(shadow_db=shd_path, memory_db=mem_path)
+    assert snap["model_config"]["model"] == "gemini-4-hydrogen"
+
+    html = Path("docs/dashboard/index.html").read_text(encoding="utf-8")
+    assert "大模型反馈" in html
+    assert "AI Feedback" in html
+    assert "deepseek-reasoner" not in html
+    assert "DeepSeek" not in html
+    assert "思考链" not in html
+    assert "+42p" not in html

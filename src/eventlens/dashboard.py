@@ -23,6 +23,7 @@ DASHBOARD_SCHEMA_VERSION = "dashboard-snapshot-v1"
 
 _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"projects/[^/\s'\"`]+"), "projects/[REDACTED]"),
     (re.compile(r"\bproject-[a-z0-9-]{6,}\b"), "[REDACTED_PROJECT]"),
     (re.compile(r"\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b"), "[REDACTED_BILLING]"),
@@ -58,8 +59,8 @@ _REASON_ZH_MAP: dict[str, str] = {
     "missing_active_thesis_backing": "缺少有效绑定档案（旧版规则）",
     "entry_blocked_outside_allowed_session": "非高流动性时段（仅允许 london/overlap 欧/美盘开新仓）",
     "outside_allowed_entry_session": "非欧/美高流动性时段空仓前置跳过（省 LLM 额度）",
-    "chase_5m_move_exceeds_limit": "5 分钟同向脉冲超过 4.0p，硬风控拦截追单",
-    "extreme_htf_4h_countertrend_blocked": "4 小时主趋势波动 >= 30p，硬风控禁止逆势抄底/摸顶",
+    "chase_5m_move_exceeds_limit": "5 分钟同向脉冲超过追单上限，硬风控拦截追单",
+    "extreme_htf_4h_countertrend_blocked": "4 小时主趋势波动超限，硬风控禁止逆势抄底/摸顶",
 }
 
 _REASON_EN_MAP: dict[str, str] = {
@@ -86,8 +87,8 @@ _REASON_EN_MAP: dict[str, str] = {
     "missing_active_thesis_backing": "Missing active legacy thesis backing",
     "entry_blocked_outside_allowed_session": "Outside allowed high-liquidity FX sessions (london/overlap)",
     "outside_allowed_entry_session": "Skipped pre-LLM outside allowed FX sessions while flat",
-    "chase_5m_move_exceeds_limit": "Same-direction 5m impulse exceeds 4.0p chase cap",
-    "extreme_htf_4h_countertrend_blocked": "4h HTF trend move >= 30p; extreme counter-trend blocked",
+    "chase_5m_move_exceeds_limit": "Same-direction 5m impulse exceeds chase cap",
+    "extreme_htf_4h_countertrend_blocked": "4h HTF trend move exceeds cap; extreme counter-trend blocked",
 }
 
 _EXIT_REASON_EN: dict[str, str] = {
@@ -273,6 +274,7 @@ def sanitize_and_verify_snapshot(
     """Recursively strip host paths/identifiers and verify zero leaked credentials in JSON output."""
     env_secrets: list[str] = []
     for var in (
+        "GEMINI_API_KEY",
         "DEEPSEEK_API_KEY",
         "CTRADER_DEMO_ACCOUNT_NUMBER",
         "CTRADER_CTID",
@@ -431,9 +433,12 @@ def _collect_decisions_and_funnel(
     if llm_prov == "gemini" or (llm_prov == "auto" and has_gem and not has_ds):
         active_model = f"{gem_mdl} ({gem_lvl})"
     elif llm_prov == "auto" and has_gem and has_ds:
-        active_model = f"{gem_mdl} ({gem_lvl}) -> {ds_mdl} fallback"
-    else:
+        active_model = f"{gem_mdl} ({gem_lvl})"
+    elif llm_prov == "deepseek" or (llm_prov == "auto" and has_ds and not has_gem):
         active_model = ds_mdl
+    else:
+        active_model = f"{gem_mdl} ({gem_lvl})"
+    latest_observed_model: str | None = None
     pinned = pinned_decision_ids or set()
 
     mem_raw_by_event: dict[str, str] = {}
@@ -516,6 +521,10 @@ def _collect_decisions_and_funnel(
             if decision is not None:
                 funnel["evaluated_events"] += 1
                 _day_bucket(t_day)["events_evaluated"] += 1
+                if latest_observed_model is None and decision.model_version:
+                    mv = str(decision.model_version).strip()
+                    if mv:
+                        latest_observed_model = mv
                 if latest_card is None and decision.market_state_card is not None:
                     latest_card = decision.market_state_card.model_dump(mode="json")
                 if decision.prompt_version and decision.prompt_version not in system_prompts:
@@ -673,6 +682,10 @@ def _collect_decisions_and_funnel(
     elif mem_dec_by_event:
         # Fallback if only memory DB is supplied
         for ev_id, dec in list(mem_dec_by_event.items())[:max_decisions]:
+            if latest_observed_model is None and dec.model_version:
+                mv = str(dec.model_version).strip()
+                if mv:
+                    latest_observed_model = mv
             t_day = _trading_day_str(dec.completed_at.isoformat())
             raw_text = mem_raw_by_event.get(ev_id, "")
             headline, review_meta = (
@@ -751,6 +764,9 @@ def _collect_decisions_and_funnel(
                 }
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
+
+    if latest_observed_model:
+        active_model = latest_observed_model
 
     return decisions_out, latest_card, system_prompts, daily_funnel, funnel, active_model
 
