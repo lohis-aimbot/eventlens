@@ -458,7 +458,7 @@ class ObserverStore:
             self.db.execute("PRAGMA foreign_keys=ON")
             if not readonly:
                 self.db.execute("PRAGMA journal_mode=WAL")
-                self.db.execute("PRAGMA synchronous=FULL")
+                self.db.execute("PRAGMA synchronous=NORMAL")
                 self.db.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS observer_payloads (
@@ -504,6 +504,8 @@ class ObserverStore:
                         ON observer_enrichments(provider, basis, source_id, available_at);
                     CREATE INDEX IF NOT EXISTS idx_observer_polls_stream
                         ON observer_polls(provider, basis, stream);
+                    CREATE INDEX IF NOT EXISTS idx_observer_polls_health
+                        ON observer_polls(basis, provider, stream, received_at);
                     """
                 )
                 self.db.execute(f"PRAGMA application_id={APPLICATION_ID}")
@@ -965,7 +967,7 @@ class ObserverStore:
             rows = self.db.execute(
                 """SELECT s.source_id, s.state
                 FROM observer_sightings s
-                JOIN observer_polls p ON p.poll_id = s.poll_id
+                CROSS JOIN observer_polls p ON p.poll_id = s.poll_id
                 WHERE p.provider=? AND p.basis=? AND p.kind=?
                 ORDER BY p.rowid ASC""",
                 (provider, basis, kind),
@@ -1298,6 +1300,7 @@ def evaluate_observer_stream_health(
     *,
     as_of: datetime | None = None,
     basis: Basis = "live_poll",
+    provider: str | None = None,
     max_cache_age_seconds: float = 60.0,
     max_date_skew_seconds: float = 120.0,
     max_verifiable_lag_seconds: float = 180.0,
@@ -1314,41 +1317,218 @@ def evaluate_observer_stream_health(
         conn = store_or_conn
         lock_ctx = threading.RLock()
 
+    stream_poll_summary: dict[tuple[str, str], dict[str, Any]] = {}
     with lock_ctx:
-        poll_rows = conn.execute(
-            """SELECT poll_id, provider, stream, kind, received_at, available_at, metadata, result
-            FROM observer_polls
-            WHERE basis=?
-            ORDER BY rowid ASC""",
-            (basis,),
-        ).fetchall()
-        fail_rows = conn.execute(
-            """SELECT provider, stream, recorded_at, error
-            FROM observer_failures
-            ORDER BY rowid ASC"""
-        ).fetchall()
-        rev_rows = conn.execute(
-            """SELECT r.provider, p.stream, r.kind, r.source_id, r.revision, r.received_at,
-                      p.available_at, r.record
-            FROM observer_revisions r
-            CROSS JOIN observer_sightings s
-              ON s.source_id = r.source_id AND s.revision = r.revision
-            CROSS JOIN observer_polls p
-              ON p.poll_id = s.poll_id
-             AND p.provider = r.provider
-             AND p.basis = r.basis
-             AND p.kind = r.kind
-            WHERE r.basis=? AND s.state IN ('baseline', 'new', 'revised')
-            ORDER BY p.rowid ASC""",
-            (basis,),
-        ).fetchall()
+        # Discover distinct (provider, stream) keys via index skip-scan on idx_observer_polls_stream
+        # (fast O(streams) even on multi-GB readonly databases).
+        if provider is not None:
+            discovered_streams = conn.execute(
+                """WITH RECURSIVE streams(stream) AS (
+                    SELECT (SELECT MIN(stream) FROM observer_polls WHERE provider=? AND basis=?)
+                    UNION ALL
+                    SELECT (
+                        SELECT MIN(stream) FROM observer_polls
+                        WHERE provider=? AND basis=? AND stream > streams.stream
+                    )
+                    FROM streams WHERE stream IS NOT NULL
+                )
+                SELECT ? AS provider, stream FROM streams WHERE stream IS NOT NULL""",
+                (provider, basis, provider, basis, provider),
+            ).fetchall()
+        else:
+            discovered_streams = conn.execute(
+                """WITH RECURSIVE
+                providers(p) AS (
+                    SELECT (SELECT MIN(provider) FROM observer_polls)
+                    UNION ALL
+                    SELECT (SELECT MIN(provider) FROM observer_polls WHERE provider > providers.p)
+                    FROM providers WHERE providers.p IS NOT NULL
+                ),
+                streams(provider, stream) AS (
+                    SELECT p, (SELECT MIN(stream) FROM observer_polls WHERE provider=p AND basis=?)
+                    FROM providers WHERE p IS NOT NULL
+                    UNION ALL
+                    SELECT provider, (
+                        SELECT MIN(stream) FROM observer_polls
+                        WHERE provider=streams.provider AND basis=? AND stream > streams.stream
+                    )
+                    FROM streams WHERE stream IS NOT NULL
+                )
+                SELECT provider, stream FROM streams WHERE stream IS NOT NULL""",
+                (basis, basis),
+            ).fetchall()
 
-    polls_by_key: dict[tuple[str, str], list[sqlite3.Row]] = {}
-    for row in poll_rows:
-        rx_dt = _parse_iso_utc(row["received_at"])
-        if cutoff is not None and (rx_dt is None or rx_dt > cutoff):
-            continue
-        polls_by_key.setdefault((str(row["provider"]), str(row["stream"])), []).append(row)
+        if provider is not None:
+            fail_rows = conn.execute(
+                """SELECT provider, stream, recorded_at, error
+                FROM observer_failures
+                WHERE provider=?
+                ORDER BY rowid ASC""",
+                (provider,),
+            ).fetchall()
+            update_rows = conn.execute(
+                """SELECT p.provider, p.stream, p.rowid AS poll_rowid, p.received_at
+                FROM observer_sightings s
+                CROSS JOIN observer_polls p ON p.poll_id = s.poll_id
+                WHERE p.basis=? AND p.provider=? AND s.state IN ('baseline', 'new', 'revised')""",
+                (basis, provider),
+            ).fetchall()
+            rev_rows = conn.execute(
+                """SELECT r.provider, p.stream, r.kind, r.source_id, r.revision, r.received_at,
+                          p.available_at, r.record
+                FROM observer_revisions r
+                CROSS JOIN observer_sightings s
+                  ON s.source_id = r.source_id AND s.revision = r.revision
+                CROSS JOIN observer_polls p
+                  ON p.poll_id = s.poll_id
+                 AND p.provider = r.provider
+                 AND p.basis = r.basis
+                 AND p.kind = r.kind
+                WHERE r.basis=? AND r.provider=? AND s.state IN ('baseline', 'new', 'revised')
+                ORDER BY p.rowid ASC""",
+                (basis, provider),
+            ).fetchall()
+        else:
+            fail_rows = conn.execute(
+                """SELECT provider, stream, recorded_at, error
+                FROM observer_failures
+                ORDER BY rowid ASC"""
+            ).fetchall()
+            update_rows = conn.execute(
+                """SELECT p.provider, p.stream, p.rowid AS poll_rowid, p.received_at
+                FROM observer_sightings s
+                CROSS JOIN observer_polls p ON p.poll_id = s.poll_id
+                WHERE p.basis=? AND s.state IN ('baseline', 'new', 'revised')""",
+                (basis,),
+            ).fetchall()
+            rev_rows = conn.execute(
+                """SELECT r.provider, p.stream, r.kind, r.source_id, r.revision, r.received_at,
+                          p.available_at, r.record
+                FROM observer_revisions r
+                CROSS JOIN observer_sightings s
+                  ON s.source_id = r.source_id AND s.revision = r.revision
+                CROSS JOIN observer_polls p
+                  ON p.poll_id = s.poll_id
+                 AND p.provider = r.provider
+                 AND p.basis = r.basis
+                 AND p.kind = r.kind
+                WHERE r.basis=? AND s.state IN ('baseline', 'new', 'revised')
+                ORDER BY p.rowid ASC""",
+                (basis,),
+            ).fetchall()
+
+        last_update_by_key: dict[tuple[str, str], tuple[int, datetime]] = {}
+        for u_row in update_rows:
+            rx_dt = _parse_iso_utc(u_row["received_at"])
+            if rx_dt is None or (cutoff is not None and rx_dt > cutoff):
+                continue
+            u_key = (str(u_row["provider"]), str(u_row["stream"]))
+            u_rowid = int(u_row["poll_rowid"])
+            prev_u = last_update_by_key.get(u_key)
+            if prev_u is None or u_rowid > prev_u[0]:
+                last_update_by_key[u_key] = (u_rowid, rx_dt)
+
+        for d_row in discovered_streams:
+            key = (str(d_row["provider"]), str(d_row["stream"]))
+            p_name, s_name = key
+            last_poll_dt: datetime | None = None
+            cutoff_rowid: int | None = None
+            request_url: str | None = None
+            elapsed_ms: float | None = None
+            attempts: int | None = None
+            parse_error: str | None = None
+            headers: dict[str, str] = {}
+
+            cur = conn.execute(
+                """SELECT rowid, received_at, metadata, result
+                FROM observer_polls
+                WHERE provider=? AND basis=? AND stream=?
+                ORDER BY rowid DESC""",
+                (p_name, basis, s_name),
+            )
+            backfill_rows = 0
+            try:
+                for p_row in cur:
+                    p_rx = _parse_iso_utc(p_row["received_at"])
+                    if p_rx is None or (cutoff is not None and p_rx > cutoff):
+                        continue
+                    try:
+                        meta = json.loads(p_row["metadata"])
+                    except (TypeError, ValueError):
+                        meta = {}
+                    if cutoff_rowid is None:
+                        cutoff_rowid = int(p_row["rowid"])
+                        last_poll_dt = p_rx
+                        try:
+                            res = json.loads(p_row["result"])
+                        except (TypeError, ValueError):
+                            res = {}
+                        request_url = meta.get("request_url")
+                        elapsed_ms = float(meta["elapsed_ms"]) if "elapsed_ms" in meta else None
+                        attempts = int(meta["attempts"]) if "attempts" in meta else None
+                        parse_error = meta.get("parse_error") or res.get("parse_error")
+                        raw_hdrs = meta.get("response_headers") or {}
+                        headers = {str(k).lower(): str(v) for k, v in raw_hdrs.items()}
+                        counts = res.get("counts") or {}
+                        if (
+                            int(counts.get("new", 0)) > 0
+                            or int(counts.get("revised", 0)) > 0
+                            or int(counts.get("baseline", 0)) > 0
+                        ):
+                            prev_u = last_update_by_key.get(key)
+                            if prev_u is None or cutoff_rowid > prev_u[0]:
+                                last_update_by_key[key] = (cutoff_rowid, p_rx)
+                    else:
+                        if request_url is None and meta.get("request_url"):
+                            request_url = meta.get("request_url")
+                        if elapsed_ms is None and "elapsed_ms" in meta:
+                            elapsed_ms = float(meta["elapsed_ms"])
+                        if attempts is None and "attempts" in meta:
+                            attempts = int(meta["attempts"])
+                        backfill_rows += 1
+                    if (
+                        request_url is not None and elapsed_ms is not None and attempts is not None
+                    ) or backfill_rows >= 5:
+                        break
+            finally:
+                cur.close()
+
+            if cutoff_rowid is None or last_poll_dt is None:
+                continue
+
+            total_polls = int(
+                conn.execute(
+                    """SELECT COUNT(*) FROM observer_polls
+                    WHERE provider=? AND basis=? AND stream=? AND rowid <= ?""",
+                    (p_name, basis, s_name, cutoff_rowid),
+                ).fetchone()[0]
+            )
+            update_entry = last_update_by_key.get(key)
+            if update_entry is not None and update_entry[0] <= cutoff_rowid:
+                last_update_rowid, last_update_dt = update_entry
+                unchanged_polls = int(
+                    conn.execute(
+                        """SELECT COUNT(*) FROM observer_polls
+                        WHERE provider=? AND basis=? AND stream=?
+                          AND rowid > ? AND rowid <= ?""",
+                        (p_name, basis, s_name, last_update_rowid, cutoff_rowid),
+                    ).fetchone()[0]
+                )
+            else:
+                last_update_dt = None
+                unchanged_polls = total_polls
+
+            stream_poll_summary[key] = {
+                "last_poll_dt": last_poll_dt,
+                "request_url": request_url,
+                "elapsed_ms": elapsed_ms,
+                "attempts": attempts,
+                "parse_error": parse_error,
+                "headers": headers,
+                "total_polls": total_polls,
+                "unchanged_polls": unchanged_polls,
+                "last_update_dt": last_update_dt,
+            }
 
     fails_by_key: dict[tuple[str, str], list[tuple[datetime, str]]] = {}
     for row in fail_rows:
@@ -1393,50 +1573,34 @@ def evaluate_observer_stream_health(
                 )
             )
 
-    all_keys = sorted(set(polls_by_key) | set(fails_by_key))
+    all_keys = sorted(set(stream_poll_summary) | set(fails_by_key))
     reports: list[dict[str, Any]] = []
     for key in all_keys:
-        provider, stream = key
-        s_polls = polls_by_key.get(key, [])
+        p_name, stream = key
+        summary = stream_poll_summary.get(key)
         s_fails = fails_by_key.get(key, [])
         s_lags = lags_by_key.get(key, [])
 
-        last_poll_dt: datetime | None = None
-        request_url: str | None = None
-        elapsed_ms: float | None = None
-        attempts: int | None = None
-        parse_error: str | None = None
-        headers: dict[str, str] = {}
-        unchanged_polls = 0
-        last_update_dt: datetime | None = None
-
-        for p_row in s_polls:
-            p_rx = _parse_iso_utc(p_row["received_at"])
-            last_poll_dt = p_rx
-            try:
-                meta = json.loads(p_row["metadata"])
-            except (TypeError, ValueError):
-                meta = {}
-            try:
-                res = json.loads(p_row["result"])
-            except (TypeError, ValueError):
-                res = {}
-            request_url = meta.get("request_url") or request_url
-            elapsed_ms = float(meta["elapsed_ms"]) if "elapsed_ms" in meta else elapsed_ms
-            attempts = int(meta["attempts"]) if "attempts" in meta else attempts
-            parse_error = meta.get("parse_error") or res.get("parse_error")
-            raw_hdrs = meta.get("response_headers") or {}
-            headers = {str(k).lower(): str(v) for k, v in raw_hdrs.items()}
-            counts = res.get("counts") or {}
-            if (
-                int(counts.get("new", 0)) > 0
-                or int(counts.get("revised", 0)) > 0
-                or int(counts.get("baseline", 0)) > 0
-            ):
-                unchanged_polls = 0
-                last_update_dt = p_rx
-            else:
-                unchanged_polls += 1
+        if summary is not None:
+            last_poll_dt = summary["last_poll_dt"]
+            request_url = summary["request_url"]
+            elapsed_ms = summary["elapsed_ms"]
+            attempts = summary["attempts"]
+            parse_error = summary["parse_error"]
+            headers = summary["headers"]
+            total_polls = int(summary["total_polls"])
+            unchanged_polls = int(summary["unchanged_polls"])
+            last_update_dt = summary["last_update_dt"]
+        else:
+            last_poll_dt = None
+            request_url = None
+            elapsed_ms = None
+            attempts = None
+            parse_error = None
+            headers = {}
+            total_polls = 0
+            unchanged_polls = 0
+            last_update_dt = None
 
         consecutive_failures = 0
         last_fail_dt: datetime | None = None
@@ -1522,14 +1686,13 @@ def evaluate_observer_stream_health(
 
         live_acceptance_status = (
             "pending"
-            if provider == "investinglive"
-            and stream in {"news/live_feed", "news/central_banks_live"}
+            if p_name == "investinglive" and stream in {"news/live_feed", "news/central_banks_live"}
             else "observed_or_established"
         )
 
         reports.append(
             {
-                "provider": provider,
+                "provider": p_name,
                 "stream": stream,
                 "request_url": request_url,
                 "health_status": health_status,
@@ -1555,7 +1718,7 @@ def evaluate_observer_stream_health(
                     "cache_miss_proves_zero_lag": False,
                 },
                 "content_activity": {
-                    "total_polls": len(s_polls),
+                    "total_polls": total_polls,
                     "unchanged_polls_since_update": unchanged_polls,
                     "last_content_update_at": (
                         last_update_dt.isoformat() if last_update_dt else None

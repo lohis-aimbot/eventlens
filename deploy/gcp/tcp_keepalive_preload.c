@@ -30,13 +30,19 @@ int socket(int domain, int type, int protocol) {
     if (fd >= 0 && (domain == AF_INET || domain == AF_INET6) && base_type == SOCK_STREAM) {
         int saved_errno = errno;
         int on = 1;
-        int idle = 25;
-        int intvl = 10;
-        int cnt = 4;
+        int idle = 15;
+        int intvl = 5;
+        int cnt = 3;
         (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#ifdef TCP_USER_TIMEOUT
+        int user_timeout_ms = 25000;
+        (void)setsockopt(
+            fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout_ms, sizeof(user_timeout_ms)
+        );
+#endif
         errno = saved_errno;
     }
     return fd;

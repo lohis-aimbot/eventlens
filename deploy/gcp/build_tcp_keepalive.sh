@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compile libtcpkeepalive.so for LD_PRELOAD inside the headless cTrader CLI container
-# so every IPv4/IPv6 TCP stream socket automatically enables SO_KEEPALIVE (25s/10s/4).
+# so every IPv4/IPv6 TCP stream socket enables SO_KEEPALIVE (15s/5s/3) and TCP_USER_TIMEOUT (25s).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +23,8 @@ LD_PRELOAD="${OUT_SO}" python3 -c "
 import socket
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 assert s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0, 'SO_KEEPALIVE not enabled'
+if hasattr(socket, 'TCP_USER_TIMEOUT'):
+    assert s.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 25000, 'TCP_USER_TIMEOUT not set'
 s.close()
 "
 

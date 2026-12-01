@@ -1891,7 +1891,28 @@ class IntradayEventRuntime:
                 audit_records=tuple(cycle_audit),
             )
 
-        # Refresh market and portfolio AFTER model completion / during recovery
+        stale_source_reason: str | None = None
+        if event.source_type != "internal_review" and event.source != "internal_stateful_review":
+            health_now = _utc(self.clock())
+            if self.source_health_provider is not None:
+                stale_source_reason = await asyncio.to_thread(
+                    self.source_health_provider, event, health_now
+                )
+            if (
+                stale_source_reason is None
+                and self.max_actionable_event_lag_seconds is not None
+                and event.source_timestamp is not None
+            ):
+                lag_s = (
+                    _utc(event.received_timestamp) - _utc(event.source_timestamp)
+                ).total_seconds()
+                if lag_s > self.max_actionable_event_lag_seconds:
+                    stale_source_reason = (
+                        f"event_receipt_lag_{round(lag_s, 1)}s_exceeds_"
+                        f"{self.max_actionable_event_lag_seconds}s"
+                    )
+
+        # Refresh market and portfolio AFTER model completion / health check so source-health queries never age quotes
         post_now = _utc(self.clock())
         post_market = self.market_provider(post_now)
         post_portfolio = await self._snapshot_portfolio(post_market)
@@ -2219,23 +2240,6 @@ class IntradayEventRuntime:
         await log("runtime", "target_validated", decision.target.target_id, decision=decision)
 
         # Assess hard risk using the refreshed post-LLM market and portfolio snapshots
-        stale_source_reason: str | None = None
-        if event.source_type != "internal_review" and event.source != "internal_stateful_review":
-            if self.source_health_provider is not None:
-                stale_source_reason = self.source_health_provider(event, post_now)
-            if (
-                stale_source_reason is None
-                and self.max_actionable_event_lag_seconds is not None
-                and event.source_timestamp is not None
-            ):
-                lag_s = (
-                    _utc(event.received_timestamp) - _utc(event.source_timestamp)
-                ).total_seconds()
-                if lag_s > self.max_actionable_event_lag_seconds:
-                    stale_source_reason = (
-                        f"event_receipt_lag_{round(lag_s, 1)}s_exceeds_"
-                        f"{self.max_actionable_event_lag_seconds}s"
-                    )
         assess_kwargs: dict[str, Any] = {
             "prior_theses": prior_theses,
             "source_stale_reason": stale_source_reason,
@@ -3545,6 +3549,7 @@ class ShadowRunner:
             self.observer_store,
             as_of=as_of,
             basis=self.basis,
+            provider=provider_prefix or None,
         )
         matching = [r for r in reports if r["provider"] == provider_prefix]
         for rep in matching:

@@ -16,6 +16,7 @@ import time
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -38,7 +39,12 @@ from eventlens.dashboard import (
     serve_dashboard,
 )
 from eventlens.deepseek import DeepSeekClient, ModelResponse
-from eventlens.observer import ObserverStore
+from eventlens.observer import (
+    CaptureBatch,
+    ObserverStore,
+    SourceRecord,
+    evaluate_observer_stream_health,
+)
 from eventlens.quotes import (
     BridgeQuote,
     BridgeStart,
@@ -1160,6 +1166,359 @@ def test_v41_ignore_event_preserves_watch_and_pre_close_cutoff_blocks_entries_no
         res_inside = asyncio.run(eng_inside.assess(dec_inside, snap_flat_inside, mkt_flat_inside))
         assert res_inside.outcome == "reject"
         assert "pre_close_entry_cutoff_active" in res_inside.reasons
+    finally:
+        ledger.close()
+        store.close()
+
+
+def test_evaluate_observer_stream_health_skip_scan_and_provider_filter(tmp_path: Path) -> None:
+    t0 = datetime(2026, 11, 16, 13, 0, 0, tzinfo=UTC)
+    clock_now = [t0]
+    db_path = tmp_path / "observer-health.sqlite"
+    ostore = ObserverStore(db_path, clock=lambda: clock_now[0])
+    try:
+        assert int(ostore.db.execute("PRAGMA synchronous").fetchone()[0]) == 1
+
+        il_rec1 = SourceRecord(
+            source_id="il-1",
+            kind="news",
+            source_url="https://investinglive.com/central-banks/il-1/",
+            title="ECB holds",
+            text="Policy steady.",
+            publisher_display_at=t0 - timedelta(seconds=5),
+            modified_at=t0 - timedelta(seconds=5),
+            importance=3,
+        )
+        il_rec2 = SourceRecord(
+            source_id="il-2",
+            kind="news",
+            source_url="https://investinglive.com/news/il-2/",
+            title="German CPI",
+            text="CPI softer.",
+            publisher_display_at=t0 + timedelta(minutes=15) - timedelta(seconds=4),
+            modified_at=t0 + timedelta(minutes=15) - timedelta(seconds=4),
+            importance=3,
+        )
+        ecb_rec = SourceRecord(
+            source_id="ecb-1",
+            kind="news",
+            source_url="https://www.ecb.europa.eu/press/ecb-1",
+            title="ECB Speech",
+            text="Remarks.",
+            publisher_display_at=t0 + timedelta(minutes=5) - timedelta(seconds=5),
+            modified_at=t0 + timedelta(minutes=5) - timedelta(seconds=5),
+            importance=3,
+        )
+
+        # t0: investinglive baseline
+        ostore.record(
+            CaptureBatch(
+                provider="investinglive",
+                stream="news/live_feed",
+                kind="news",
+                basis="live_poll",
+                request_url="https://investinglive.com/live-feed/",
+                request_started_at=t0 - timedelta(milliseconds=80),
+                received_at=t0,
+                elapsed_ms=80.0,
+                attempts=1,
+                payload=b"<html>il-1</html>",
+                response_headers={
+                    "x-cache": "Miss from cloudfront",
+                    "age": "0",
+                    "date": format_datetime(t0, usegmt=True),
+                },
+                records=(il_rec1,),
+            )
+        )
+        # t0 + 5m: ecb baseline
+        clock_now[0] = t0 + timedelta(minutes=5)
+        ostore.record(
+            CaptureBatch(
+                provider="ecb",
+                stream="news/press",
+                kind="news",
+                basis="live_poll",
+                request_url="https://www.ecb.europa.eu/rss/press.html",
+                request_started_at=clock_now[0] - timedelta(milliseconds=60),
+                received_at=clock_now[0],
+                elapsed_ms=60.0,
+                attempts=1,
+                payload=b"<rss>ecb-1</rss>",
+                response_headers={"date": format_datetime(clock_now[0], usegmt=True)},
+                records=(ecb_rec,),
+            )
+        )
+        # t0 + 10m: investinglive unchanged (quiet_market)
+        clock_now[0] = t0 + timedelta(minutes=10)
+        ostore.record(
+            CaptureBatch(
+                provider="investinglive",
+                stream="news/live_feed",
+                kind="news",
+                basis="live_poll",
+                request_url="https://investinglive.com/live-feed/",
+                request_started_at=clock_now[0] - timedelta(milliseconds=70),
+                received_at=clock_now[0],
+                elapsed_ms=70.0,
+                attempts=1,
+                payload=b"<html>il-same</html>",
+                response_headers={
+                    "x-cache": "Miss from cloudfront",
+                    "age": "0",
+                    "date": format_datetime(clock_now[0], usegmt=True),
+                },
+                records=(il_rec1,),
+            )
+        )
+        # t0 + 12m: ecb unchanged + fed fault
+        clock_now[0] = t0 + timedelta(minutes=12)
+        ostore.record(
+            CaptureBatch(
+                provider="ecb",
+                stream="news/press",
+                kind="news",
+                basis="live_poll",
+                request_url="https://www.ecb.europa.eu/rss/press.html",
+                request_started_at=clock_now[0] - timedelta(milliseconds=50),
+                received_at=clock_now[0],
+                elapsed_ms=50.0,
+                attempts=1,
+                payload=b"<rss>ecb-same</rss>",
+                response_headers={"date": format_datetime(clock_now[0], usegmt=True)},
+                records=(ecb_rec,),
+            )
+        )
+        ostore.failure("fed", "news/monetary", "ReadTimeout: timed out after 8.0s")
+
+        # t0 + 15m: investinglive new item
+        clock_now[0] = t0 + timedelta(minutes=15)
+        ostore.record(
+            CaptureBatch(
+                provider="investinglive",
+                stream="news/live_feed",
+                kind="news",
+                basis="live_poll",
+                request_url="https://investinglive.com/live-feed/",
+                request_started_at=clock_now[0] - timedelta(milliseconds=90),
+                received_at=clock_now[0],
+                elapsed_ms=90.0,
+                attempts=1,
+                payload=b"<html>il-2</html>",
+                response_headers={
+                    "x-cache": "Miss from cloudfront",
+                    "age": "0",
+                    "date": format_datetime(clock_now[0], usegmt=True),
+                },
+                records=(il_rec1, il_rec2),
+            )
+        )
+        # t0 + 20m: investinglive unchanged (1 unchanged poll since t0+15m)
+        clock_now[0] = t0 + timedelta(minutes=20)
+        ostore.record(
+            CaptureBatch(
+                provider="investinglive",
+                stream="news/live_feed",
+                kind="news",
+                basis="live_poll",
+                request_url="https://investinglive.com/live-feed/",
+                request_started_at=clock_now[0] - timedelta(milliseconds=75),
+                received_at=clock_now[0],
+                elapsed_ms=75.0,
+                attempts=1,
+                payload=b"<html>il-2-same</html>",
+                response_headers={
+                    "x-cache": "Miss from cloudfront",
+                    "age": "0",
+                    "date": format_datetime(clock_now[0], usegmt=True),
+                },
+                records=(il_rec1, il_rec2),
+            )
+        )
+        # t0 + 25m: investinglive degraded cache hit
+        clock_now[0] = t0 + timedelta(minutes=25)
+        ostore.record(
+            CaptureBatch(
+                provider="investinglive",
+                stream="news/live_feed",
+                kind="news",
+                basis="live_poll",
+                request_url="https://investinglive.com/live-feed/",
+                request_started_at=clock_now[0] - timedelta(milliseconds=65),
+                received_at=clock_now[0],
+                elapsed_ms=65.0,
+                attempts=1,
+                payload=b"<html>il-cached</html>",
+                response_headers={
+                    "x-cache": "Hit from cloudfront",
+                    "age": "240",
+                    "date": format_datetime(clock_now[0] - timedelta(seconds=240), usegmt=True),
+                },
+                records=(il_rec1, il_rec2),
+            )
+        )
+
+        # Cutoff before cached poll (t0 + 20m): investinglive is quiet_market with 4 total polls, 1 unchanged
+        mid_reports = evaluate_observer_stream_health(ostore, as_of=t0 + timedelta(minutes=20))
+        il_mid = next(r for r in mid_reports if r["provider"] == "investinglive")
+        assert il_mid["health_status"] == "quiet_market"
+        assert il_mid["allows_new_risk"] is True
+        assert il_mid["content_activity"]["total_polls"] == 4
+        assert il_mid["content_activity"]["unchanged_polls_since_update"] == 1
+        assert (
+            il_mid["content_activity"]["last_content_update_at"]
+            == (t0 + timedelta(minutes=15)).isoformat()
+        )
+        assert il_mid["content_activity"]["quiet_duration_seconds"] == 300.0
+
+        # Full latest reports + provider-filtered reports + readonly connection parity
+        full_reports = evaluate_observer_stream_health(ostore, as_of=t0 + timedelta(minutes=25))
+        by_prov = {r["provider"]: r for r in full_reports}
+        assert set(by_prov) == {"ecb", "fed", "investinglive"}
+        assert by_prov["investinglive"]["health_status"] == "degraded_cache_or_lag"
+        assert by_prov["investinglive"]["allows_new_risk"] is False
+        assert by_prov["investinglive"]["content_activity"]["total_polls"] == 5
+        assert by_prov["investinglive"]["content_activity"]["unchanged_polls_since_update"] == 2
+        assert by_prov["ecb"]["health_status"] == "quiet_market"
+        assert by_prov["ecb"]["allows_new_risk"] is True
+        assert by_prov["ecb"]["content_activity"]["total_polls"] == 2
+        assert by_prov["ecb"]["content_activity"]["unchanged_polls_since_update"] == 1
+        assert by_prov["fed"]["health_status"] == "fault"
+        assert by_prov["fed"]["allows_new_risk"] is False
+        assert by_prov["fed"]["content_activity"]["total_polls"] == 0
+
+        filtered_il = evaluate_observer_stream_health(
+            ostore,
+            as_of=t0 + timedelta(minutes=25),
+            provider="investinglive",
+        )
+        assert filtered_il == [by_prov["investinglive"]]
+
+        ro_store = ObserverStore(db_path, readonly=True)
+        try:
+            assert (
+                evaluate_observer_stream_health(ro_store, as_of=t0 + timedelta(minutes=25))
+                == full_reports
+            )
+            assert (
+                evaluate_observer_stream_health(
+                    ro_store, as_of=t0 + timedelta(minutes=25), provider="investinglive"
+                )
+                == filtered_il
+            )
+        finally:
+            ro_store.close()
+    finally:
+        ostore.close()
+
+
+def test_slow_source_health_provider_runs_off_thread_before_post_market_refresh(
+    tmp_path: Path,
+) -> None:
+    t0 = datetime(2026, 11, 16, 13, 0, 0, tzinfo=UTC)
+    now_box = [t0]
+    tick = [0]
+
+    def clock() -> datetime:
+        tick[0] += 1
+        return now_box[0] + timedelta(milliseconds=tick[0])
+
+    def handle_entry(payload: dict[str, Any], call_no: int) -> tuple[dict[str, Any], str]:
+        del payload, call_no
+        return (
+            {
+                "portfolio_action": "SET_TARGET",
+                "target_direction": "short",
+                "target_weight": "-0.15",
+                "strategy_hypothesis": "fundamental_breakout",
+                "market_bias": "bearish_eur",
+                "market_state_note": "Test entry after slow health check.",
+                "watch_condition": None,
+                "rationale": "Enter short on clean macro catalyst.",
+            },
+            "CoT: enter short.",
+        )
+
+    client = _V4ReasonerFakeClient(handle_entry)
+    risk_pol = RiskPolicy.pepperstone_razor_200(max_quote_age_ms=8000)
+    exit_pol = ProtectiveExitPolicy.pepperstone_razor_200()
+    mem = SQLiteThesisMemory(tmp_path / "mem.sqlite", clock=clock, allow_targets=True)
+    shd_path = tmp_path / "shadow.sqlite"
+    store = SQLiteRuntimeStore(shd_path)
+    ledger = SQLiteShadowLedger(
+        shd_path,
+        initial_cash_usd=Decimal("200.00"),
+        risk_policy=risk_pol,
+        exit_policy=exit_pol,
+        clock=clock,
+    )
+    try:
+        agent = SinglePassTradingAgent(
+            client,
+            max_position_weight=Decimal("0.25"),
+            allow_commission_bearing_zero_spread=True,
+            clock=clock,
+        )
+        health_threads: list[int] = []
+
+        def slow_health_provider(ev: Event, as_of: datetime) -> str | None:
+            del ev, as_of
+            health_threads.append(threading.get_ident())
+            time.sleep(0.15)
+            # Simulate a 9.0s DB scan (longer than 8.0s max_quote_age_ms).
+            # Because health checks run BEFORE post_market is snapshotted, the refreshed quote
+            # passed to DeterministicHardRiskEngine remains < 8.0s old.
+            now_box[0] += timedelta(seconds=9)
+            return None
+
+        runtime = IntradayEventRuntime(
+            memory=mem,
+            agent=agent,
+            target_validator=DeterministicTargetValidator(),
+            risk_engine=DeterministicHardRiskEngine(risk_pol, clock=clock),
+            shadow_executor=ledger,
+            market_provider=lambda as_of: _live_market(as_of),
+            state_store=store,
+            max_actionable_event_lag_seconds=180.0,
+            source_health_provider=slow_health_provider,
+            clock=clock,
+        )
+        ev = Event(
+            event_id="investinglive:news:slow-health-test:r1",
+            source="investinglive_news",
+            source_type="news",
+            source_reference="https://investinglive.com/news/slow-health-test",
+            source_timestamp=t0 - timedelta(seconds=2),
+            received_timestamp=t0,
+            raw_text="ECB signals dovish shift.",
+        )
+
+        async def _run() -> Any:
+            loop_ticks = 0
+            stop = asyncio.Event()
+
+            async def _ticker() -> None:
+                nonlocal loop_ticks
+                while not stop.is_set():
+                    loop_ticks += 1
+                    await asyncio.sleep(0.02)
+
+            main_thread_id = threading.get_ident()
+            task = asyncio.create_task(_ticker())
+            try:
+                res = await runtime.run_cycle(ev)
+            finally:
+                stop.set()
+                await task
+            return res, loop_ticks, main_thread_id
+
+        result, loop_ticks, main_thread_id = asyncio.run(_run())
+        assert len(health_threads) == 1
+        assert health_threads[0] != main_thread_id
+        assert loop_ticks >= 3
+        assert result.status == "shadow_recorded", result.reason
+        assert result.assessment is not None
+        assert result.assessment.outcome == "approve"
     finally:
         ledger.close()
         store.close()

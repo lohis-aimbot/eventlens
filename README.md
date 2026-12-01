@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-170_Passing-10b981?style=flat-square" alt="170 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-172_Passing-10b981?style=flat-square" alt="172 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
   <img src="https://img.shields.io/badge/Strategy-v5_Auto--Evolution-6366f1?style=flat-square" alt="Strategy v5 + Auto-Evolution" />
@@ -33,6 +33,7 @@
 
 ## News & Research Log
 
+- **`[2026/12/01]`** Eliminated an `11.3s` `observer.sqlite` full-table scan (`observer_polls`) on live risk checks and hardened bridge send-queue recovery: rewrote `evaluate_observer_stream_health` in `src/eventlens/observer.py` using recursive CTE index skip-scans, `observer_sightings` join, and index-only B-tree counts (`idx_observer_polls_health`, `< 10ms` + optional `provider` filter, `WAL` `synchronous=NORMAL`), moved `source_health_provider` off the `asyncio` event loop via `asyncio.to_thread` *before* snapshotting `post_market` in `src/eventlens/runtime.py` so source-health queries can never age live quotes past `max_quote_age`, and added `TCP_USER_TIMEOUT = 25000` with tighter `15s/5s/3` keepalives in `libtcpkeepalive.so`. Concurrent cloud validation recorded the first live Meta-Optimizer Arena promotion (**`v5.0` → `v5.1`**, `42.9%` capture) and `v5.1`'s first profitable live Demo trade (`+5.6p` / `+1.00 USD`).
 - **`[2026/11/30]`** Hardened cloud `24×5` runtime concurrency & bridge resilience: enabled SQLite `WAL` mode + `busy_timeout=15000` across all runtime/broker/quote stores (`synchronous=NORMAL` on `QuoteStore`), made `evolve-tick` lazily skip redundant 21-day quote bar scans when no newly matured events exist, added `flock` serialization + `IOSchedulingClass=idle` on background dashboard/evolution units, injected container `LD_PRELOAD` TCP keepalives (`libtcpkeepalive.so`, `25s/10s/4`) with Docker bridge `MTU=1460`, and exempted daily NY `16:55–17:15` rollover lulls in the watchdog and `EventLensCliBridge.cs` (`MaxIdleTickSeconds=1200`).
 - **`[2026/11/27]`** Shipped the **Auto-Evolution & Anti-Turtle Reward Engine** (`src/eventlens/evolution.py`, `eventlens-shadow evolve-tick`, `eventlens-evolution.timer`): settles matured `4h` events every `30m` using strict anti-turtle penalties (`alpha_miss = 1.0x`, `1.25x` on missed `T3 >= 25p` moves, `+0.05` idle avoid cap), enforces a `>= 40%` qualified opportunity capture veto, runs a `6`-cluster / `48h` Meta-Optimizer Arena that hot-reloads `active_strategy.json` within hard bounds, protects Demo capital via a **dual-trigger auto-rollback circuit breaker** (`2` consecutive stop-losses / `-2.0R` live OR `<= -1.5` matured anti-turtle reward score), and exposes the live **Auto-Evolution Scoreboard** in `docs/dashboard/index.html`.
 - **`[2026/11/26]`** Released & deployed **Strategy v5** (`single-pass-agent-v5.0`): added `GeminiClient` (`gemini-4-hydrogen`, `thinkingLevel="low"`) + `DeepSeekClient` automatic failover (`src/eventlens/gemini.py`), `london`/`overlap` entry gating, causal `1h/4h` HTF & `5m` anti-chase hard guardrails, `T2_mid_swing` protection (`14p SL / 24p TP / +10p->6p trailing / 4h`), daily NY rollover reset for `"market-state-watch"` (`trading_day_window`), and pure event-driven breakout reviews. Lifted `--kill-switch` on `eventlens-demo-01` for controlled Demo forward validation.
@@ -124,7 +125,7 @@ EventLens treats **unfiltered forward telemetry** as first-class scientific evid
 
 | Verification Tier | Current Evidence |
 |---|---|
-| **Offline-Verified** | **`170` automated tests** (`pytest -q`), strict `mypy src` (`24 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 risk gates, Auto-Evolution settlement, dual rollback, anti-turtle capture veto, and `research_lab` exports |
+| **Offline-Verified** | **`172` automated tests** (`pytest -q`), strict `mypy src` (`24 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 risk gates, Auto-Evolution settlement, dual rollback, anti-turtle capture veto, and `research_lab` exports |
 | **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, `demo-reconcile`, bounded `demo-smoke`, continuous `24×5` EUR/USD tick & Tier-1 macro SQLite accumulation (`Nov 11–present`), and Strategy v5 forward Demo execution |
 | **Autonomous Evolution** | Cloud `eventlens-evolution.timer` (`30m` settlement, `-1.0x / -1.25x` T3 miss penalties, `>= 40%` capture veto, `6`-cluster/`48h` Meta-Optimizer Arena, `active_strategy.json` hot-reload, and `2`-loss / `-1.5` score rollback guard) |
 | **Hard-Blocked** | Real-money Live broker endpoints and accounts (`!Account.IsLive` enforced in code & execution bridge) |
@@ -168,7 +169,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# Run full quality & test gate (CI parity: 170 tests)
+# Run full quality & test gate (CI parity: 172 tests)
 ruff check .
 ruff format --check .
 mypy src
@@ -242,7 +243,7 @@ eventlens/
 │   ├── dashboard/                   Live bilingual PWA Web Dashboard, Evolution Scoreboard & Chart Lab
 │   └── research/                    Preflight audits, overnight audits & historical FOMC studies
 ├── configs/ & notebooks/            Stage A Colab Quant & Reward Lab + diagnostic notebooks
-└── tests/                           170 unit, protocol, integration, cloud-audit & auto-evolution tests
+└── tests/                           172 unit, protocol, integration, cloud-audit & auto-evolution tests
 ```
 </details>
 
