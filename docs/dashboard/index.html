@@ -2058,9 +2058,12 @@
         }
         const sBtn = e.target.closest("[data-sub]");
         if (sBtn) {
-          const [id, tabName] = sBtn.dataset.sub.split(":");
-          state.drawerTab[id] = tabName;
-          reRender(state.snapshot);
+          const raw = sBtn.dataset.sub || "";
+          const sep = raw.lastIndexOf(":");
+          if (sep > 0) {
+            state.drawerTab[raw.slice(0, sep)] = raw.slice(sep + 1);
+            reRender(state.snapshot);
+          }
           return;
         }
         const rBtn = e.target.closest("[data-reset-filter]");
