@@ -37,12 +37,6 @@ int socket(int domain, int type, int protocol) {
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
         (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
-#ifdef TCP_USER_TIMEOUT
-        int user_timeout_ms = 25000;
-        (void)setsockopt(
-            fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout_ms, sizeof(user_timeout_ms)
-        );
-#endif
         errno = saved_errno;
     }
     return fd;
