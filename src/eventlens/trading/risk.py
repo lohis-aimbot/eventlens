@@ -19,6 +19,7 @@ from ..contracts import (
     Identifier,
     MarketSnapshot,
     PortfolioSnapshot,
+    PriceTrajectorySummary,
     RiskAssessment,
     Thesis,
 )
@@ -33,6 +34,43 @@ from .portfolio import (
 )
 
 EURUSD_PIP = Decimal("0.0001")
+PULLBACK_EXEMPT_MIN_1M_PIPS = Decimal("2.0")
+PULLBACK_EXEMPT_MIN_RETRACE_15M_PIPS = Decimal("3.0")
+PULLBACK_EXEMPT_RETRACE_5M_RATIO = Decimal("0.35")
+
+
+def is_pullback_exempt_from_chase_5m(
+    traj: PriceTrajectorySummary,
+    *,
+    side_sign: Decimal,
+    same_dir_5m_pips: Decimal,
+) -> bool:
+    """Return True when price is actively pulling back off the 15m extreme rather than chasing.
+
+    Prevents the rolling 5-minute window from falsely rejecting textbook pullback entries
+    (e.g. shorting after a +4.8p 1m bounce that has already retraced +7.8p off the 15m low,
+    even though the rolling 5m delta is still negative from an earlier drop).
+    """
+    if traj.change_1m_pips is None:
+        return False
+    pullback_1m_pips = -side_sign * traj.change_1m_pips
+    if pullback_1m_pips < PULLBACK_EXEMPT_MIN_1M_PIPS:
+        return False
+    if side_sign < Decimal("0"):
+        extreme_px = traj.window_15m_low_mid
+        if extreme_px is None:
+            return False
+        retrace_pips = (traj.current_mid - extreme_px) / EURUSD_PIP
+    else:
+        extreme_px = traj.window_15m_high_mid
+        if extreme_px is None:
+            return False
+        retrace_pips = (extreme_px - traj.current_mid) / EURUSD_PIP
+    min_retrace = max(
+        PULLBACK_EXEMPT_MIN_RETRACE_15M_PIPS,
+        same_dir_5m_pips * PULLBACK_EXEMPT_RETRACE_5M_RATIO,
+    )
+    return retrace_pips >= min_retrace
 
 
 def trading_day_window(
@@ -623,10 +661,16 @@ class DeterministicHardRiskEngine:
                 if (
                     self.policy.max_same_direction_chase_5m_pips is not None
                     and traj.change_5m_pips is not None
-                    and side_sign * traj.change_5m_pips
-                    > self.policy.max_same_direction_chase_5m_pips
                 ):
-                    reasons.append("chase_5m_move_exceeds_limit")
+                    same_dir_5m = side_sign * traj.change_5m_pips
+                    if same_dir_5m > self.policy.max_same_direction_chase_5m_pips and not (
+                        is_pullback_exempt_from_chase_5m(
+                            traj,
+                            side_sign=side_sign,
+                            same_dir_5m_pips=same_dir_5m,
+                        )
+                    ):
+                        reasons.append("chase_5m_move_exceeds_limit")
                 if (
                     self.policy.max_countertrend_htf_4h_pips is not None
                     and traj.change_240m_pips is not None

@@ -59,7 +59,7 @@ from .trading.agent import (
     SinglePassTradingAgent,
 )
 from .trading.execution import SQLiteShadowLedger
-from .trading.risk import DeterministicHardRiskEngine
+from .trading.risk import DeterministicHardRiskEngine, is_pullback_exempt_from_chase_5m
 
 logger = logging.getLogger(__name__)
 
@@ -856,17 +856,43 @@ def _parse_event_metrics(
     return ev_id, dt, src, headline, eff_dir, eff_action, prompt_version
 
 
-def _cluster_record_from_row(row: dict[str, Any]) -> dict[str, Any]:
+def _cluster_record_from_row(
+    row: dict[str, Any],
+    *,
+    bars_m1: list[dict[str, Any]] | None = None,
+    m1_ts: list[int] | None = None,
+) -> dict[str, Any]:
+    regime = row["reward_regime"]
+    best_side: str | None = (
+        str(row["runtime_direction"])
+        if regime == "active_entry" and row.get("runtime_direction") in ("long", "short")
+        else None
+    )
+    post_5m: float | None = None
+    post_15m: float | None = None
+    if bars_m1 and m1_ts and regime in ("active_entry", "missed_qualified_setup"):
+        drifts = compute_natural_drifts(bars_m1, m1_ts, int(row["event_ts"]))
+        post_5m = drifts.get("post_5m_pips")
+        post_15m = drifts.get("post_15m_pips")
+        if best_side is None:
+            ref_move = drifts.get("post_60m_pips")
+            if ref_move is None:
+                ref_move = post_15m
+            if ref_move is not None:
+                best_side = "long" if float(ref_move) >= 0.0 else "short"
     return {
         "t": int(row["event_ts"]),
         "event_id": row["event_id"],
         "score": row["reward_score"],
         "r_net": row["actual_r_net"],
         "mae_penalty": row["mae_penalty"],
-        "regime": row["reward_regime"],
+        "regime": regime,
         "has_qualified_setup": bool(row["has_qualified_setup"]),
         "missed_r": row.get("missed_r"),
         "miss_tier": row.get("miss_tier"),
+        "best_side": best_side,
+        "post_5m_pips": post_5m,
+        "post_15m_pips": post_15m,
     }
 
 
@@ -996,8 +1022,15 @@ def _check_v5_candidate_risk_pass(
     if sess not in ("london", "overlap"):
         return False
     if traj.change_5m_pips is not None:
-        signed_5m = traj.change_5m_pips if side == "long" else -traj.change_5m_pips
-        if signed_5m > profile.max_same_direction_chase_5m_pips:
+        side_sign = Decimal("1") if side == "long" else Decimal("-1")
+        signed_5m = side_sign * traj.change_5m_pips
+        if signed_5m > profile.max_same_direction_chase_5m_pips and not (
+            is_pullback_exempt_from_chase_5m(
+                traj,
+                side_sign=side_sign,
+                same_dir_5m_pips=signed_5m,
+            )
+        ):
             return False
     if traj.change_240m_pips is not None:
         counter_4h = -traj.change_240m_pips if side == "long" else traj.change_240m_pips
@@ -1112,6 +1145,7 @@ async def _evaluate_profile_on_slice(
             sim_short,
             matched_tier=matched_tier,
             immediate_move_60m_pips=drifts["post_60m_pips"],
+            immediate_move_15m_pips=drifts["post_15m_pips"],
         )
         sc = score_decision_net_r(
             action=eff_action,
@@ -1130,10 +1164,18 @@ async def _evaluate_profile_on_slice(
                 "mae_penalty": sc["mae_penalty"],
                 "regime": sc["regime"],
                 "has_qualified_setup": qual_ok,
+                "best_side": sc.get("best_side"),
+                "post_5m_pips": drifts.get("post_5m_pips"),
+                "post_15m_pips": drifts.get("post_15m_pips"),
             }
         )
 
-    deduped = apply_event_cluster_dedup(records, cluster_window_sec=300)
+    deduped = apply_event_cluster_dedup(
+        records,
+        cluster_window_sec=300,
+        dedup_article_revisions=True,
+        wave_dedup_window_sec=1800,
+    )
     gate = evaluate_anti_turtle_gate(deduped, min_capture_rate=MIN_CAPTURE_RATE)
     primary_valid = [r for r in deduped if r.get("cluster_primary") and r.get("score") is not None]
     total_score = round(sum(float(r["score"]) for r in primary_valid), 3)
@@ -1476,7 +1518,7 @@ async def run_evolution_tick(
                     rec = existing_scored[ev_id]
                     staged_for_dedup.append(
                         {
-                            **_cluster_record_from_row(rec),
+                            **_cluster_record_from_row(rec, bars_m1=bars_m1, m1_ts=m1_ts),
                             "_full": rec,
                         }
                     )
@@ -1550,6 +1592,7 @@ async def run_evolution_tick(
                     sim_short,
                     matched_tier=matched_tier,
                     immediate_move_60m_pips=drifts["post_60m_pips"],
+                    immediate_move_15m_pips=drifts["post_15m_pips"],
                 )
                 sc = score_decision_net_r(
                     action=eff_action,
@@ -1592,6 +1635,9 @@ async def run_evolution_tick(
                         "has_qualified_setup": qual_ok,
                         "missed_r": sc.get("missed_r"),
                         "miss_tier": sc.get("miss_tier"),
+                        "best_side": sc.get("best_side"),
+                        "post_5m_pips": drifts.get("post_5m_pips"),
+                        "post_15m_pips": drifts.get("post_15m_pips"),
                         "_full": full_row,
                     }
                 )
@@ -1602,13 +1648,18 @@ async def run_evolution_tick(
                 if ev_id not in seen_events:
                     staged_for_dedup.append(
                         {
-                            **_cluster_record_from_row(rec),
+                            **_cluster_record_from_row(rec, bars_m1=bars_m1, m1_ts=m1_ts),
                             "_full": rec,
                         }
                     )
 
         if staged_for_dedup and newly_settled_count > 0:
-            deduped = apply_event_cluster_dedup(staged_for_dedup, cluster_window_sec=300)
+            deduped = apply_event_cluster_dedup(
+                staged_for_dedup,
+                cluster_window_sec=300,
+                dedup_article_revisions=True,
+                wave_dedup_window_sec=1800,
+            )
             to_upsert: list[dict[str, Any]] = []
             for row in deduped:
                 full = dict(row["_full"])
@@ -1927,6 +1978,103 @@ async def run_evolution_tick(
         store.close()
 
 
+def _profile_params_dict(prof: StrategyProfile) -> dict[str, Any]:
+    return {
+        "max_same_direction_chase_5m_pips": float(prof.max_same_direction_chase_5m_pips),
+        "prompt_chase_5m_pips": float(prof.prompt_chase_5m_pips),
+        "max_countertrend_htf_4h_pips": float(prof.max_countertrend_htf_4h_pips),
+        "stop_loss_pips": float(prof.stop_loss_pips),
+        "take_profit_pips": float(prof.take_profit_pips),
+        "trailing_activation_pips": (
+            float(prof.trailing_activation_pips)
+            if prof.trailing_activation_pips is not None
+            else None
+        ),
+        "trailing_distance_pips": (
+            float(prof.trailing_distance_pips) if prof.trailing_distance_pips is not None else None
+        ),
+        "max_holding_seconds": int(prof.max_holding_seconds),
+    }
+
+
+def _fmt_hold_hours(seconds: int) -> str:
+    hrs = round(seconds / 3600.0, 1)
+    return f"{int(hrs)}h" if hrs.is_integer() else f"{hrs}h"
+
+
+def _fmt_trail(act: Decimal | None, dist: Decimal | None) -> str:
+    if act is None or dist is None:
+        return "Off"
+    return f"{_fmt_dec(act)}/{_fmt_dec(dist)}p"
+
+
+def _compute_profile_param_diffs(
+    parent: StrategyProfile,
+    child: StrategyProfile,
+) -> list[dict[str, str]]:
+    """Return compact diff entries ONLY for mutable strategy parameters that changed."""
+    diffs: list[dict[str, str]] = []
+    scalar_specs: tuple[tuple[str, str, str, Decimal, Decimal], ...] = (
+        ("stop_loss_pips", "止损", "SL", parent.stop_loss_pips, child.stop_loss_pips),
+        ("take_profit_pips", "止盈", "TP", parent.take_profit_pips, child.take_profit_pips),
+        (
+            "max_same_direction_chase_5m_pips",
+            "5m追单",
+            "5m Chase",
+            parent.max_same_direction_chase_5m_pips,
+            child.max_same_direction_chase_5m_pips,
+        ),
+        (
+            "prompt_chase_5m_pips",
+            "Prompt追单",
+            "Prompt 5m",
+            parent.prompt_chase_5m_pips,
+            child.prompt_chase_5m_pips,
+        ),
+        (
+            "max_countertrend_htf_4h_pips",
+            "4h逆势",
+            "4h HTF",
+            parent.max_countertrend_htf_4h_pips,
+            child.max_countertrend_htf_4h_pips,
+        ),
+    )
+    for key, lbl_zh, lbl_en, old_v, new_v in scalar_specs:
+        if old_v != new_v:
+            diffs.append(
+                {
+                    "key": key,
+                    "label_zh": lbl_zh,
+                    "label_en": lbl_en,
+                    "from": f"{_fmt_dec(old_v)}p",
+                    "to": f"{_fmt_dec(new_v)}p",
+                }
+            )
+    old_trail = _fmt_trail(parent.trailing_activation_pips, parent.trailing_distance_pips)
+    new_trail = _fmt_trail(child.trailing_activation_pips, child.trailing_distance_pips)
+    if old_trail != new_trail:
+        diffs.append(
+            {
+                "key": "trailing",
+                "label_zh": "移动止盈",
+                "label_en": "Trail",
+                "from": old_trail,
+                "to": new_trail,
+            }
+        )
+    if parent.max_holding_seconds != child.max_holding_seconds:
+        diffs.append(
+            {
+                "key": "max_holding_seconds",
+                "label_zh": "持仓上限",
+                "label_en": "Max Hold",
+                "from": _fmt_hold_hours(parent.max_holding_seconds),
+                "to": _fmt_hold_hours(child.max_holding_seconds),
+            }
+        )
+    return diffs
+
+
 def load_evolution_dashboard_summary(
     *,
     evolution_db: Path | None,
@@ -1944,24 +2092,7 @@ def load_evolution_dashboard_summary(
             "active_version": prof.version_id,
             "active_summary_zh": prof.summary_zh,
             "dynamic_prompt_rules": list(prof.dynamic_prompt_rules),
-            "active_params": {
-                "max_same_direction_chase_5m_pips": float(prof.max_same_direction_chase_5m_pips),
-                "prompt_chase_5m_pips": float(prof.prompt_chase_5m_pips),
-                "max_countertrend_htf_4h_pips": float(prof.max_countertrend_htf_4h_pips),
-                "stop_loss_pips": float(prof.stop_loss_pips),
-                "take_profit_pips": float(prof.take_profit_pips),
-                "trailing_activation_pips": (
-                    float(prof.trailing_activation_pips)
-                    if prof.trailing_activation_pips is not None
-                    else None
-                ),
-                "trailing_distance_pips": (
-                    float(prof.trailing_distance_pips)
-                    if prof.trailing_distance_pips is not None
-                    else None
-                ),
-                "max_holding_seconds": prof.max_holding_seconds,
-            },
+            "active_params": _profile_params_dict(prof),
             "cumulative_reward_score": 0.0,
             "capture_rate": 1.0,
             "captured_clusters": 0,
@@ -1977,6 +2108,7 @@ def load_evolution_dashboard_summary(
             "recent_scored": [],
             "versions": [],
             "recent_runs": [],
+            "arena_runs": [],
         }
 
     try:
@@ -2084,6 +2216,30 @@ def load_evolution_dashboard_summary(
             if _table_exists(evo_conn, "evolution_runs")
             else []
         )
+        arena_runs = (
+            [
+                {
+                    "run_at": r["run_at"],
+                    "outcome": r["outcome"],
+                    "active_version_before": r["active_version_before"],
+                    "active_version_after": r["active_version_after"],
+                    "cumulative_reward_score": r["cumulative_reward_score"],
+                    "capture_rate": r["capture_rate"],
+                    "llm_calls_used": r["llm_calls_used"],
+                    "detail": sanitize_string(str(r["detail"])),
+                }
+                for r in evo_conn.execute(
+                    """
+                    SELECT * FROM evolution_runs
+                    WHERE outcome IN ('promoted', 'no_upgrade', 'rolled_back')
+                    ORDER BY run_at DESC, rowid DESC
+                    LIMIT 8
+                    """
+                ).fetchall()
+            ]
+            if _table_exists(evo_conn, "evolution_runs")
+            else []
+        )
 
         consec_losses = 0
         if shadow_db is not None and active_ver_row is not None:
@@ -2094,48 +2250,64 @@ def load_evolution_dashboard_summary(
                 sl_pips=active.stop_loss_pips,
             )
 
-        versions_out = [
-            {
-                "version_id": v["version_id"],
-                "parent_version_id": v["parent_version_id"],
-                "status": v["status"],
-                "created_at": v["created_at"],
-                "promoted_at": v["promoted_at"],
-                "rolled_back_at": v.get("rolled_back_at"),
-                "rollback_reason": v.get("rollback_reason"),
-                "arena_incumbent_score": v.get("arena_incumbent_score"),
-                "arena_candidate_score": v.get("arena_candidate_score"),
-                "arena_capture_rate": v.get("arena_capture_rate"),
-                "summary_zh": StrategyProfile.model_validate_json(
-                    str(v["profile_json"])
-                ).summary_zh,
-            }
+        profiles_by_ver: dict[str, StrategyProfile] = {
+            str(v["version_id"]): StrategyProfile.model_validate_json(str(v["profile_json"]))
             for v in ver_rows
-        ]
+        }
+        versions_out: list[dict[str, Any]] = []
+        for v in ver_rows:
+            ver_id = str(v["version_id"])
+            parent_id = str(v["parent_version_id"]) if v.get("parent_version_id") else None
+            prof = profiles_by_ver[ver_id]
+            parent_prof = profiles_by_ver.get(parent_id) if parent_id else None
+            if parent_id and parent_prof is None and _table_exists(evo_conn, "strategy_versions"):
+                p_row = evo_conn.execute(
+                    "SELECT profile_json FROM strategy_versions WHERE version_id=?",
+                    (parent_id,),
+                ).fetchone()
+                if p_row is not None:
+                    parent_prof = StrategyProfile.model_validate_json(str(p_row["profile_json"]))
+            inc_sc = v.get("arena_incumbent_score")
+            cand_sc = v.get("arena_candidate_score")
+            score_delta = (
+                round(float(cand_sc) - float(inc_sc), 3)
+                if inc_sc is not None and cand_sc is not None
+                else None
+            )
+            parent_rules = list(parent_prof.dynamic_prompt_rules) if parent_prof else []
+            cur_rules = list(prof.dynamic_prompt_rules)
+            rules_added = [r for r in cur_rules if r not in parent_rules] if parent_prof else []
+            rules_removed = [r for r in parent_rules if r not in cur_rules] if parent_prof else []
+            versions_out.append(
+                {
+                    "version_id": ver_id,
+                    "parent_version_id": parent_id,
+                    "status": v["status"],
+                    "created_at": v["created_at"],
+                    "promoted_at": v["promoted_at"],
+                    "rolled_back_at": v.get("rolled_back_at"),
+                    "rollback_reason": v.get("rollback_reason"),
+                    "arena_incumbent_score": inc_sc,
+                    "arena_candidate_score": cand_sc,
+                    "arena_score_delta": score_delta,
+                    "arena_capture_rate": v.get("arena_capture_rate"),
+                    "summary_zh": prof.summary_zh,
+                    "params": _profile_params_dict(prof),
+                    "param_diffs": (
+                        _compute_profile_param_diffs(parent_prof, prof) if parent_prof else []
+                    ),
+                    "dynamic_prompt_rules": cur_rules,
+                    "rules_added": rules_added,
+                    "rules_removed": rules_removed,
+                }
+            )
 
         return {
             "enabled": True,
             "active_version": active.version_id,
             "active_summary_zh": active.summary_zh,
             "dynamic_prompt_rules": list(active.dynamic_prompt_rules),
-            "active_params": {
-                "max_same_direction_chase_5m_pips": float(active.max_same_direction_chase_5m_pips),
-                "prompt_chase_5m_pips": float(active.prompt_chase_5m_pips),
-                "max_countertrend_htf_4h_pips": float(active.max_countertrend_htf_4h_pips),
-                "stop_loss_pips": float(active.stop_loss_pips),
-                "take_profit_pips": float(active.take_profit_pips),
-                "trailing_activation_pips": (
-                    float(active.trailing_activation_pips)
-                    if active.trailing_activation_pips is not None
-                    else None
-                ),
-                "trailing_distance_pips": (
-                    float(active.trailing_distance_pips)
-                    if active.trailing_distance_pips is not None
-                    else None
-                ),
-                "max_holding_seconds": active.max_holding_seconds,
-            },
+            "active_params": _profile_params_dict(active),
             "cumulative_reward_score": cum_score,
             "capture_rate": gate["capture_rate"],
             "captured_clusters": gate["captured_clusters"],
@@ -2151,6 +2323,7 @@ def load_evolution_dashboard_summary(
             "recent_scored": recent_scored,
             "versions": versions_out,
             "recent_runs": runs,
+            "arena_runs": arena_runs,
         }
     finally:
         evo_conn.close()

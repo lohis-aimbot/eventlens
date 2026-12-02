@@ -342,6 +342,97 @@
     }
     .evo-item:first-of-type { border-top: none; padding-top: 2px; }
     .evo-rule { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+    .evo-arena-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .evo-ver-card {
+      padding: 10px 12px;
+      border-radius: var(--r-md);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .evo-ver-card.active {
+      border-color: var(--accent-border, var(--accent));
+      background: var(--surface);
+    }
+    .evo-ver-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .evo-ver-id {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .evo-pk-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-2);
+    }
+    .evo-diff-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .evo-diff-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-2);
+    }
+    .evo-diff-chip .dc-k { color: var(--ink-3); font-weight: 600; }
+    .evo-diff-chip .dc-old { color: var(--ink-4); text-decoration: line-through; }
+    .evo-diff-chip .dc-new { color: var(--ink-1); font-weight: 700; }
+    .evo-rule-diff {
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+    .evo-rule-diff summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--ink-2);
+      user-select: none;
+    }
+    .evo-rule-diff-list {
+      margin-top: 5px;
+      padding-left: 8px;
+      border-left: 2px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      line-height: 1.45;
+    }
+    .evo-rule-add { color: var(--green); }
+    .evo-rule-del { color: var(--ink-4); text-decoration: line-through; }
+    .evo-runs-block {
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
 
     /* Market Regime Card */
     .regime-card {
@@ -887,9 +978,13 @@
             <div id="evoMissList"></div>
           </div>
           <div class="evo-subbox">
-            <div class="evo-sub-title" data-i18n="evoRulesTitle">进化实战准则与版本晋升 / 回滚历史</div>
+            <div class="evo-sub-title" data-i18n="evoRulesTitle">当前在役动态实战准则</div>
             <div id="evoRulesAndVersions"></div>
           </div>
+        </div>
+        <div class="evo-subbox">
+          <div class="evo-sub-title" data-i18n="evoArenaTitle">擂台 PK 与版本演进对比（只高亮变动参数）</div>
+          <div class="evo-arena-list" id="evoArenaCompare"></div>
         </div>
       </div>
 
@@ -1168,9 +1263,20 @@
           evoProgLbl: "下轮打擂进度",
           evoGuardLbl: "双保险回滚防线",
           evoMissTitle: "近期踏空重罚与成熟事件考评（严惩 -1.0x / T3 -1.25x）",
-          evoRulesTitle: "进化动态法则与版本晋升 / 回滚记录",
+          evoRulesTitle: "当前在役动态实战准则",
+          evoArenaTitle: "擂台 PK 与版本演进对比（只高亮变动参数）",
           evoNoMisses: "暂无成熟考评事件 — 新闻走完 4 小时成熟窗后每 30 分钟自动结算。",
           evoNoRules: "当前运行基线法则；攒满 6 个成熟簇或 48 小时将自动打擂升级。",
+          evoNoVersions: "暂无版本演进记录。",
+          evoStatusActive: "当前在役",
+          evoStatusPromoted: "已晋级",
+          evoStatusBaseline: "基线",
+          evoStatusRolledBack: "已回滚",
+          evoStatusNoUpgrade: "守擂成功",
+          evoCapPrefix: "捕获率",
+          evoNoParamChange: "仅优化动态规则，数值参数不变",
+          evoRuleDiffSummary: "展开本版规则变动",
+          evoOtherRunsTitle: "近期未晋级 / 回滚擂台记录",
           evoMissTag: "踏空重罚",
           evoWinTag: "出手得分",
           evoTrapTag: "避坑",
@@ -1311,9 +1417,20 @@
           evoProgLbl: "Next Arena Progress",
           evoGuardLbl: "Dual Rollback Guard",
           evoMissTitle: "Matured Event Scores & Miss Penalties (-1.0x / T3 -1.25x)",
-          evoRulesTitle: "Evolved Rules & Version Promotion / Rollback Log",
+          evoRulesTitle: "Active Evolved Rules",
+          evoArenaTitle: "Arena PK & Version Evolution (Changed Parameters Only)",
           evoNoMisses: "No matured scored clusters yet — auto-settled every 30m after 4h window.",
           evoNoRules: "Running baseline policy; Arena triggers every 6 clusters or 48h.",
+          evoNoVersions: "No version evolution history yet.",
+          evoStatusActive: "Active",
+          evoStatusPromoted: "Promoted",
+          evoStatusBaseline: "Baseline",
+          evoStatusRolledBack: "Rolled Back",
+          evoStatusNoUpgrade: "Retained",
+          evoCapPrefix: "Capture",
+          evoNoParamChange: "Prompt rules updated; numeric knobs unchanged",
+          evoRuleDiffSummary: "Rule changes in this version",
+          evoOtherRunsTitle: "Recent Retained / Rollback Arena Battles",
           evoMissTag: "MISS PENALTY",
           evoWinTag: "ENTRY",
           evoTrapTag: "AVOID",
@@ -1699,6 +1816,11 @@
         svg.innerHTML = `<polyline fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(" ")}" />`;
       }
 
+      function fmtHoldH(sec) {
+        const h = Math.round((Number(sec || 14400) / 3600) * 10) / 10;
+        return Number.isInteger(h) ? `${h}h` : `${h.toFixed(1)}h`;
+      }
+
       function renderAll(s) {
         const q = s.quote || {};
         el("topTicker").textContent = q.mid
@@ -1760,7 +1882,7 @@
           el("posChip").textContent = t("flatStatus");
           el("heroPos").className = "hero-val md tnum";
           el("heroPos").textContent = t("flatTitle");
-          el("posRulerLabels").innerHTML = `<span>SL -${slPips}p</span><span>1 : ${rrRatio.toFixed(1)} R:R (${Math.round((rp.max_holding_seconds || 14400) / 3600)}h)</span><span>TP +${tpPips}p</span>`;
+          el("posRulerLabels").innerHTML = `<span>SL -${slPips}p</span><span>1 : ${rrRatio.toFixed(1)} R:R (${fmtHoldH(rp.max_holding_seconds || 14400)})</span><span>TP +${tpPips}p</span>`;
         }
 
         el("heroQuoteFig").innerHTML = renderPipettePrice(q.mid);
@@ -1807,8 +1929,8 @@
         const cutoffMin = rp.entry_cutoff_minutes_before_close ?? 120;
         const cutoffH = cutoffMin >= 60 ? `${(cutoffMin / 60).toFixed(cutoffMin % 60 === 0 ? 0 : 1)}h` : `${cutoffMin}m`;
         const rpLabels = state.lang === "en"
-          ? [`SL ${rp.stop_loss_pips || 14}p`, `TP ${rp.take_profit_pips || 24}p`, `Trail ${trailAct}/${trailDist}p`, `Max ${Math.round((rp.max_holding_seconds || 14400) / 3600)}h`, `Cutoff ${cutoffH}`, `Risk ≤ ${rp.max_risk_per_trade_pct || 2}%`]
-          : [`止损 ${rp.stop_loss_pips || 14}p`, `止盈 ${rp.take_profit_pips || 24}p`, `移动 ${trailAct}/${trailDist}p`, `持仓 ${Math.round((rp.max_holding_seconds || 14400) / 3600)}h`, `${t("preCloseLabel")} ${cutoffH}`, `单笔 ≤ ${rp.max_risk_per_trade_pct || 2}%`];
+          ? [`SL ${rp.stop_loss_pips || 14}p`, `TP ${rp.take_profit_pips || 26}p`, `Trail ${trailAct}/${trailDist}p`, `Max ${fmtHoldH(rp.max_holding_seconds || 14400)}`, `Cutoff ${cutoffH}`, `Risk ≤ ${rp.max_risk_per_trade_pct || 2}%`]
+          : [`止损 ${rp.stop_loss_pips || 14}p`, `止盈 ${rp.take_profit_pips || 26}p`, `移动 ${trailAct}/${trailDist}p`, `持仓 ${fmtHoldH(rp.max_holding_seconds || 14400)}`, `${t("preCloseLabel")} ${cutoffH}`, `单笔 ≤ ${rp.max_risk_per_trade_pct || 2}%`];
         el("riskProfileChips").innerHTML = rpLabels.map((x) => `<span class="pill tnum">${esc(x)}</span>`).join("");
 
         renderEvolution(s);
@@ -1887,29 +2009,119 @@
         }
 
         const rules = evo.dynamic_prompt_rules || [];
-        const vers = (evo.versions || []).slice(0, 5);
-        let rvHtml = "";
         if (rules.length) {
-          rvHtml += rules.map((rl, i) => `<div class="evo-rule">${i + 1}. ${esc(rl)}</div>`).join("");
+          el("evoRulesAndVersions").innerHTML = rules
+            .map((rl, i) => `<div class="evo-rule">${i + 1}. ${esc(rl)}</div>`)
+            .join("");
         } else {
-          rvHtml += `<div style="font-size:12px;color:var(--ink-3)">${esc(t("evoNoRules"))}</div>`;
+          el("evoRulesAndVersions").innerHTML = `<div style="font-size:12px;color:var(--ink-3)">${esc(t("evoNoRules"))}</div>`;
         }
-        if (vers.length) {
-          rvHtml += vers.map((v) => {
-            const stCls = v.status === "rolled_back" ? "pill red" : v.status === "promoted" ? "pill green" : "pill blue";
-            return `
-              <div class="evo-item">
-                <div style="min-width:0;flex:1;">
-                  <span class="mono" style="font-weight:700;">${esc(v.version_id)}</span>
-                  <span class="${stCls}" style="margin-left:6px;">${esc(v.status)}</span>
-                  <div style="font-size:11px;color:var(--ink-3);margin-top:2px;">${esc(v.rollback_reason || v.summary_zh || "")}</div>
+
+        const arenaBox = el("evoArenaCompare");
+        if (arenaBox) {
+          const vers = (evo.versions || []).slice(0, 6);
+          const otherRuns = (evo.arena_runs || []).filter((r) => r.outcome !== "promoted").slice(0, 5);
+          if (!vers.length && !otherRuns.length) {
+            arenaBox.innerHTML = `<div style="font-size:12px;color:var(--ink-3)">${esc(t("evoNoVersions"))}</div>`;
+          } else {
+            const verCardsHtml = vers.map((v) => {
+              const isCurActive = v.version_id === ver && v.status !== "rolled_back";
+              const stCls = v.status === "rolled_back" ? "pill red" : (isCurActive ? "pill blue" : (v.status === "promoted" ? "pill green" : "pill"));
+              const stTxt = v.status === "rolled_back"
+                ? t("evoStatusRolledBack")
+                : (isCurActive ? t("evoStatusActive") : (v.status === "promoted" ? t("evoStatusPromoted") : t("evoStatusBaseline")));
+              const hasPk = v.arena_incumbent_score !== null && v.arena_incumbent_score !== undefined
+                && v.arena_candidate_score !== null && v.arena_candidate_score !== undefined;
+              const incNum = hasPk ? Number(v.arena_incumbent_score) : null;
+              const candNum = hasPk ? Number(v.arena_candidate_score) : null;
+              const deltaNum = (v.arena_score_delta !== null && v.arena_score_delta !== undefined)
+                ? Number(v.arena_score_delta)
+                : (hasPk ? candNum - incNum : null);
+              const pkCap = (v.arena_capture_rate !== null && v.arena_capture_rate !== undefined)
+                ? `${Math.round(Number(v.arena_capture_rate) * 100)}%`
+                : null;
+              const pkBarHtml = hasPk
+                ? `<div class="evo-pk-bar mono tnum">
+                    <span>${esc(v.parent_version_id || "prev")} (${incNum.toFixed(2)}) → <strong>${esc(v.version_id)} (${candNum.toFixed(2)})</strong></span>
+                    <span class="pill ${deltaNum >= 0 ? "green" : "red"}">${deltaNum >= 0 ? "+" : ""}${deltaNum.toFixed(2)}</span>
+                    ${pkCap ? `<span>${esc(t("evoCapPrefix"))} ${esc(pkCap)}</span>` : ""}
+                  </div>`
+                : "";
+
+              const diffs = v.param_diffs || [];
+              let diffChipsHtml = "";
+              if (diffs.length) {
+                diffChipsHtml = `<div class="evo-diff-chips mono tnum">${diffs.map((df) => {
+                  const lbl = state.lang === "en" ? (df.label_en || df.key) : (df.label_zh || df.key);
+                  return `<span class="evo-diff-chip"><span class="dc-k">${esc(lbl)}</span><span class="dc-old">${esc(df.from)}</span><span>→</span><span class="dc-new">${esc(df.to)}</span></span>`;
+                }).join("")}</div>`;
+              } else if (v.status === "baseline" && v.params) {
+                const p = v.params;
+                const trailTxt = (p.trailing_activation_pips !== null && p.trailing_activation_pips !== undefined)
+                  ? `${p.trailing_activation_pips}/${p.trailing_distance_pips}p`
+                  : "Off";
+                const baseItems = state.lang === "en"
+                  ? [`SL ${p.stop_loss_pips}p`, `TP ${p.take_profit_pips}p`, `Trail ${trailTxt}`, `Hold ${fmtHoldH(p.max_holding_seconds)}`, `5m ${p.max_same_direction_chase_5m_pips}p`, `4h ${p.max_countertrend_htf_4h_pips}p`]
+                  : [`止损 ${p.stop_loss_pips}p`, `止盈 ${p.take_profit_pips}p`, `移动 ${trailTxt}`, `持仓 ${fmtHoldH(p.max_holding_seconds)}`, `5m追单 ${p.max_same_direction_chase_5m_pips}p`, `4h逆势 ${p.max_countertrend_htf_4h_pips}p`];
+                diffChipsHtml = `<div class="evo-diff-chips mono tnum">${baseItems.map((x) => `<span class="evo-diff-chip"><span class="dc-k">${esc(x)}</span></span>`).join("")}</div>`;
+              } else if (v.parent_version_id) {
+                diffChipsHtml = `<div style="font-size:11px;color:var(--ink-4);">${esc(t("evoNoParamChange"))}</div>`;
+              }
+
+              const added = v.rules_added || [];
+              const removed = v.rules_removed || [];
+              const ruleDiffHtml = (added.length || removed.length)
+                ? `<details class="evo-rule-diff">
+                    <summary>${esc(t("evoRuleDiffSummary"))} (+${added.length}${removed.length ? ` / -${removed.length}` : ""})</summary>
+                    <div class="evo-rule-diff-list">
+                      ${added.map((r) => `<div class="evo-rule-add">+ ${esc(r)}</div>`).join("")}
+                      ${removed.map((r) => `<div class="evo-rule-del">- ${esc(r)}</div>`).join("")}
+                    </div>
+                  </details>`
+                : "";
+
+              return `
+                <div class="evo-ver-card ${isCurActive ? "active" : ""}">
+                  <div class="evo-ver-top">
+                    <div class="evo-ver-id">
+                      <span class="mono" style="font-weight:750;font-size:13px;">${esc(v.version_id)}</span>
+                      ${v.parent_version_id ? `<span class="mono" style="font-size:11px;color:var(--ink-4);">← ${esc(v.parent_version_id)}</span>` : ""}
+                      <span class="${stCls}">${esc(stTxt)}</span>
+                      ${pkBarHtml}
+                    </div>
+                    <span class="tnum" style="font-size:11px;color:var(--ink-4);">${esc(fmtTime(v.promoted_at || v.created_at))}</span>
+                  </div>
+                  ${diffChipsHtml}
+                  <div style="font-size:12px;color:${v.status === "rolled_back" ? "var(--red)" : "var(--ink-2)"};line-height:1.45;">${esc(v.rollback_reason || v.summary_zh || "")}</div>
+                  ${ruleDiffHtml}
                 </div>
-                <span style="font-size:11px;color:var(--ink-4);flex-shrink:0;">${esc(fmtTime(v.promoted_at || v.created_at))}</span>
-              </div>
-            `;
-          }).join("");
+              `;
+            }).join("");
+
+            const runsHtml = otherRuns.length
+              ? `<div class="evo-runs-block">
+                  <div style="font-size:11px;font-weight:700;color:var(--ink-3);">${esc(t("evoOtherRunsTitle"))}</div>
+                  ${otherRuns.map((rn) => {
+                    const isRb = rn.outcome === "rolled_back";
+                    const tag = isRb ? t("evoStatusRolledBack") : t("evoStatusNoUpgrade");
+                    const cls = isRb ? "pill red" : "pill amber";
+                    return `
+                      <div class="evo-item">
+                        <div style="min-width:0;flex:1;">
+                          <span class="${cls}">${esc(tag)}</span>
+                          <span class="mono" style="font-size:11.5px;font-weight:650;margin-left:6px;">${esc(rn.active_version_before)} → ${esc(rn.active_version_after)}</span>
+                          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px;word-break:break-word;">${esc(rn.detail || "")}</div>
+                        </div>
+                        <span class="tnum" style="font-size:11px;color:var(--ink-4);flex-shrink:0;">${esc(fmtTime(rn.run_at))}</span>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>`
+              : "";
+
+            arenaBox.innerHTML = verCardsHtml + runsHtml;
+          }
         }
-        el("evoRulesAndVersions").innerHTML = rvHtml;
       }
 
       function sourceLabel(src) {
@@ -2150,7 +2362,7 @@
                 <span class="pill red">SL ${esc(slStr)}</span>
                 <span class="pill blue">${esc(t("trailChipPrefix"))} +${esc(trailStr)}</span>
                 <span class="pill green">TP ${esc(tpStr)}</span>
-                <span class="pill">Max ${Math.round((rp.max_holding_seconds || 14400) / 3600)}h</span>
+                <span class="pill">Max ${fmtHoldH(rp.max_holding_seconds || 14400)}</span>
               </div>`
             : "";
 

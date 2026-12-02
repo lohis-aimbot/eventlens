@@ -828,3 +828,372 @@ def test_run_evolution_tick_skips_quote_scan_when_all_matured_settled(
     assert second["newly_scored_events"] == 0
     assert second["matured_clusters_total"] == 1
     assert second["cumulative_reward_score"] == first["cumulative_reward_score"]
+
+
+def test_pullback_entry_exempt_from_chase_5m_in_risk_and_arena() -> None:
+    """Pullback entries bouncing off 15m extremes pass chase_5m while live vertical spikes still block."""
+    from eventlens.contracts import (
+        AgentContext,
+        AgentDecision,
+        MarketSnapshot,
+        MemorySnapshot,
+        PortfolioSnapshot,
+        PriceTrajectorySummary,
+        Quote,
+        TargetPortfolio,
+        TargetPosition,
+    )
+    from eventlens.evolution import _check_v5_candidate_risk_pass
+
+    ts = datetime(2026, 12, 1, 15, 9, 39, tzinfo=UTC)  # overlap session
+    policy = RiskPolicy.pepperstone_razor_200_guarded().model_copy(
+        update={"max_same_direction_chase_5m_pips": Decimal("5.2")}
+    )
+    engine = DeterministicHardRiskEngine(policy=policy, clock=lambda: ts)
+    profile = StrategyProfile.baseline_v5(now=ts).model_copy(
+        update={"max_same_direction_chase_5m_pips": Decimal("5.2")}
+    )
+
+    def _run_case(
+        *,
+        side: str,
+        mid: Decimal,
+        c1m: Decimal,
+        c5m: Decimal,
+        low_15m: Decimal,
+        high_15m: Decimal,
+    ) -> tuple[str, list[str], bool]:
+        traj = PriceTrajectorySummary(
+            as_of=ts,
+            current_mid=mid,
+            change_1m_pips=c1m,
+            change_5m_pips=c5m,
+            change_15m_pips=Decimal("-25.6") if side == "short" else Decimal("25.6"),
+            change_240m_pips=Decimal("-40.0") if side == "short" else Decimal("40.0"),
+            window_15m_low_mid=low_15m,
+            window_15m_high_mid=high_15m,
+            fx_session="overlap",
+            short_window_coverage_status="complete",
+        )
+        mkt = MarketSnapshot(
+            snapshot_id="mkt-pb",
+            as_of=ts,
+            quotes=(
+                Quote(
+                    instrument="EUR/USD",
+                    bid=mid - Decimal("0.00001"),
+                    ask=mid + Decimal("0.00001"),
+                    source_at=ts,
+                    received_at=ts,
+                    source_provider="ctrader_demo",
+                    basis="live_poll",
+                ),
+            ),
+            price_trajectory=traj,
+        )
+        port = PortfolioSnapshot(
+            snapshot_id="port-pb",
+            as_of=ts,
+            base_currency="USD",
+            equity=Decimal("169.76"),
+            positions=(),
+        )
+        weight = Decimal("-0.18") if side == "short" else Decimal("0.18")
+        ev = Event(
+            event_id="ev-pb-test",
+            source="internal_stateful_review",
+            source_type="internal_review",
+            source_reference="internal://watchline",
+            source_timestamp=ts,
+            received_timestamp=ts,
+            raw_text="Pullback watchline triggered.",
+        )
+        dec = AgentDecision(
+            decision_id="dec-pb-test",
+            event_id=ev.event_id,
+            based_on_memory_version=0,
+            based_on_snapshot_id="port-pb",
+            provider="gemini",
+            started_at=ts,
+            completed_at=ts,
+            valid_until=ts + timedelta(minutes=5),
+            model_version="gemini-4-hydrogen",
+            prompt_version="single-pass-agent-v5.0+v5.2",
+            portfolio_action="SET_TARGET",
+            strategy_hypothesis="fundamental_breakout",
+            rationale="Textbook pullback entry.",
+            target=TargetPortfolio(
+                target_id="tgt-pb-test",
+                based_on_snapshot_id="port-pb",
+                positions=(TargetPosition(instrument="EUR/USD", weight=weight),),
+                rationale="Pullback entry",
+            ),
+        )
+        assessment = asyncio.run(engine.assess(dec, port, mkt, event=ev))
+        ctx = AgentContext(
+            event=ev,
+            memory=MemorySnapshot(memory_version=0, as_of=ts, theses=()),
+            market=mkt,
+            portfolio=port,
+            as_of=ts,
+        )
+        arena_ok = _check_v5_candidate_risk_pass(profile=profile, ctx=ctx, side=side)
+        return assessment.outcome, list(assessment.reasons), arena_ok
+
+    # 1. Exact replay of Dec 1 15:09:39 watchline short: +4.8p 1m bounce, +7.8p off 15m low -> APPROVED
+    out, reasons, arena_ok = _run_case(
+        side="short",
+        mid=Decimal("1.086005"),
+        c1m=Decimal("4.8"),
+        c5m=Decimal("-7.0"),
+        low_15m=Decimal("1.085225"),
+        high_15m=Decimal("1.08886"),
+    )
+    assert out == "approve", reasons
+    assert arena_ok is True
+
+    # 2. Mirror long pullback: -3.2p 1m dip, 7.0p below 15m high -> APPROVED
+    out, reasons, arena_ok = _run_case(
+        side="long",
+        mid=Decimal("1.09100"),
+        c1m=Decimal("-3.2"),
+        c5m=Decimal("7.5"),
+        low_15m=Decimal("1.08900"),
+        high_15m=Decimal("1.09170"),
+    )
+    assert out == "approve", reasons
+    assert arena_ok is True
+
+    # 3. Live vertical crash (Dec 1 15:06:57): c1m=-9.0p, c5m=-22.9p -> STILL REJECTED
+    out, reasons, arena_ok = _run_case(
+        side="short",
+        mid=Decimal("1.08556"),
+        c1m=Decimal("-9.0"),
+        c5m=Decimal("-22.9"),
+        low_15m=Decimal("1.085445"),
+        high_15m=Decimal("1.08886"),
+    )
+    assert out == "reject" and "chase_5m_move_exceeds_limit" in reasons
+    assert arena_ok is False
+
+    # 4. Weak 1m flicker (+1.5p < 2.0p) -> STILL REJECTED
+    out, reasons, arena_ok = _run_case(
+        side="short",
+        mid=Decimal("1.08557"),
+        c1m=Decimal("1.5"),
+        c5m=Decimal("-9.4"),
+        low_15m=Decimal("1.085225"),
+        high_15m=Decimal("1.08886"),
+    )
+    assert out == "reject" and "chase_5m_move_exceeds_limit" in reasons
+    assert arena_ok is False
+
+    # 5. Dead-cat bounce (+2.2p 1m, only 2.5p off low vs 20p 5m drop -> < 35%) -> STILL REJECTED
+    out, reasons, arena_ok = _run_case(
+        side="short",
+        mid=Decimal("1.08545"),
+        c1m=Decimal("2.2"),
+        c5m=Decimal("-20.0"),
+        low_15m=Decimal("1.08520"),
+        high_15m=Decimal("1.08900"),
+    )
+    assert out == "reject" and "chase_5m_move_exceeds_limit" in reasons
+    assert arena_ok is False
+
+
+def test_scoring_15m_impulse_article_revision_and_30m_wave_dedup() -> None:
+    """Verify immediate 15m directional check, `:rN` article dedup, and 30m same-wave dedup."""
+    from eventlens.research_lab import apply_event_cluster_dedup, is_tradable_qualified_setup
+
+    sim_long_loss = {"available": True, "r_net": -1.0, "mfe_pips": 2.0}
+    sim_short_win = {"available": True, "r_net": 1.814, "mfe_pips": 28.0}
+
+    # Delayed free-rider (like 14:36 Canada PMI): 60m dropped -26p, but first 15m only moved -1.0p -> NOT qualified
+    qual_late, tier_late = is_tradable_qualified_setup(
+        "overlap",
+        sim_long_loss,
+        sim_short_win,
+        matched_tier=3,
+        immediate_move_60m_pips=-26.0,
+        immediate_move_15m_pips=-1.0,
+    )
+    assert qual_late is False and tier_late is None
+
+    # Genuine immediate catalyst: first 15m already dropped -12.0p in short direction -> qualified T3
+    qual_now, tier_now = is_tradable_qualified_setup(
+        "overlap",
+        sim_long_loss,
+        sim_short_win,
+        matched_tier=3,
+        immediate_move_60m_pips=-26.0,
+        immediate_move_15m_pips=-12.0,
+    )
+    assert qual_now is True and tier_now == 3
+
+    # Same-article `:r1` + `:r4` (6m apart) AND bystander 14:55 Gold in same 30m short wave -> 1 primary miss
+    t0 = 1_764_599_730  # 14:55:30 UTC
+    rows = [
+        {
+            "t": t0,
+            "event_id": "investinglive:news:gold-moves:5422:r1",
+            "score": -2.268,
+            "r_net": 0.0,
+            "mae_penalty": 0.0,
+            "regime": "missed_qualified_setup",
+            "has_qualified_setup": True,
+            "best_side": "short",
+            "post_5m_pips": -1.0,
+            "post_15m_pips": -29.0,
+        },
+        {
+            "t": t0 + 375,  # 15:01:45 UTC (JOLTS r1)
+            "event_id": "investinglive:news:jolts:bd7094:r1",
+            "score": -1.236,
+            "r_net": 0.0,
+            "mae_penalty": 0.0,
+            "regime": "missed_qualified_setup",
+            "has_qualified_setup": True,
+            "best_side": "short",
+            "post_5m_pips": -22.9,
+            "post_15m_pips": -25.0,
+        },
+        {
+            "t": t0 + 694,  # 15:07:04 UTC (JOLTS r4 — same article, >300s after r1)
+            "event_id": "investinglive:news:jolts:bd7094:r4",
+            "score": -2.268,
+            "r_net": 0.0,
+            "mae_penalty": 0.0,
+            "regime": "missed_qualified_setup",
+            "has_qualified_setup": True,
+            "best_side": "short",
+            "post_5m_pips": -5.0,
+            "post_15m_pips": -15.0,
+        },
+    ]
+    deduped = apply_event_cluster_dedup(
+        rows,
+        cluster_window_sec=300,
+        dedup_article_revisions=True,
+        wave_dedup_window_sec=1800,
+    )
+    by_id = {r["event_id"]: r for r in deduped}
+    assert by_id["investinglive:news:jolts:bd7094:r4"]["regime"] == "article_revision_dedup"
+    assert by_id["investinglive:news:jolts:bd7094:r4"]["score"] == 0.0
+    assert by_id["investinglive:news:gold-moves:5422:r1"]["regime"] == "wave_dedup_miss"
+    assert by_id["investinglive:news:gold-moves:5422:r1"]["score"] == 0.0
+    assert by_id["investinglive:news:jolts:bd7094:r1"]["cluster_primary"] is True
+    assert by_id["investinglive:news:jolts:bd7094:r1"]["score"] == pytest.approx(-1.236)
+
+    # When a pullback entry fires in the same 30m short wave (15:09:39), prior short miss is covered
+    rows_with_entry = [
+        *rows,
+        {
+            "t": t0 + 849,  # 15:09:39 UTC (pullback short entry!)
+            "event_id": "internal_review:pullback-108600",
+            "score": 1.814,
+            "r_net": 1.814,
+            "mae_penalty": 0.0,
+            "regime": "active_entry",
+            "has_qualified_setup": True,
+            "best_side": "short",
+            "post_5m_pips": -8.0,
+            "post_15m_pips": -14.0,
+        },
+    ]
+    deduped_entry = apply_event_cluster_dedup(
+        rows_with_entry,
+        cluster_window_sec=300,
+        dedup_article_revisions=True,
+        wave_dedup_window_sec=1800,
+    )
+    by_id2 = {r["event_id"]: r for r in deduped_entry}
+    assert by_id2["internal_review:pullback-108600"]["cluster_primary"] is True
+    assert by_id2["investinglive:news:jolts:bd7094:r1"]["regime"] == "wave_covered_by_entry"
+    assert by_id2["investinglive:news:jolts:bd7094:r1"]["score"] == 0.0
+
+
+def test_evolution_dashboard_summary_exports_param_diffs_and_arena_runs(tmp_path: Path) -> None:
+    """Dashboard summary exports compact changed-param diffs, rule diffs, and uncrowded arena_runs."""
+    from eventlens.evolution import load_evolution_dashboard_summary
+
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    evo_db = tmp_path / "evolution.sqlite"
+    active_json = tmp_path / "active_strategy.json"
+    store = SQLiteEvolutionStore(evo_db)
+    try:
+        base, _ = store.ensure_baseline(t0)
+        cand = StrategyProfile(
+            version_id="cand-1",
+            parent_version_id=base.version_id,
+            created_at=t0 + timedelta(hours=2),
+            status="promoted",
+            summary_zh="收紧止损并微调持仓时长",
+            dynamic_prompt_rules=("美国核心数据大幅超预期时顺势介入",),
+            stop_loss_pips=Decimal("13.0"),
+            take_profit_pips=Decimal("26.0"),
+            trailing_activation_pips=Decimal("10.0"),
+            trailing_distance_pips=Decimal("5.0"),
+            max_holding_seconds=16200,
+            max_same_direction_chase_5m_pips=Decimal("5.2"),
+            prompt_chase_5m_pips=Decimal("4.5"),
+            max_countertrend_htf_4h_pips=Decimal("35.0"),
+        )
+        v51 = store.promote_candidate(
+            cand,
+            now=t0 + timedelta(hours=2),
+            incumbent_score=-9.235,
+            candidate_score=-3.067,
+            capture_rate=0.5,
+        )
+        save_active_strategy_atomic(active_json, v51)
+        # Record a no_upgrade Arena battle followed by 12 settled_only heartbeats
+        store.record_run(
+            {
+                "run_at": (t0 + timedelta(hours=3)).isoformat(),
+                "outcome": "no_upgrade",
+                "active_version_before": "v5.1",
+                "active_version_after": "v5.1",
+                "cumulative_reward_score": -3.0,
+                "capture_rate": 0.5,
+                "llm_calls_used": 28,
+                "detail": "Incumbent v5.1 (-3.07) retained; cand-1:score=-4.2",
+            }
+        )
+        for i in range(12):
+            store.record_run(
+                {
+                    "run_at": (t0 + timedelta(hours=4, minutes=30 * i)).isoformat(),
+                    "outcome": "settled_only",
+                    "active_version_before": "v5.1",
+                    "active_version_after": "v5.1",
+                    "cumulative_reward_score": -3.0,
+                    "capture_rate": 0.5,
+                    "llm_calls_used": 0,
+                    "detail": "Settled 0 events",
+                }
+            )
+    finally:
+        store.close()
+
+    summary = load_evolution_dashboard_summary(
+        evolution_db=evo_db,
+        active_strategy_path=active_json,
+    )
+    assert len(summary["versions"]) == 2
+    v_top = summary["versions"][0]
+    assert v_top["version_id"] == "v5.1"
+    assert v_top["arena_score_delta"] == pytest.approx(6.168)
+    diff_keys = {d["key"]: (d["from"], d["to"]) for d in v_top["param_diffs"]}
+    assert diff_keys["stop_loss_pips"] == ("14p", "13p")
+    assert diff_keys["take_profit_pips"] == ("24p", "26p")
+    assert diff_keys["trailing"] == ("10/6p", "10/5p")
+    assert diff_keys["max_holding_seconds"] == ("4h", "4.5h")
+    assert v_top["rules_added"] == ["美国核心数据大幅超预期时顺势介入"]
+    assert v_top["rules_removed"] == []
+    # arena_runs keeps no_upgrade visible even after 12 settled_only heartbeats
+    assert len(summary["arena_runs"]) == 1
+    assert summary["arena_runs"][0]["outcome"] == "no_upgrade"
+
+    html = Path("docs/dashboard/index.html").read_text(encoding="utf-8")
+    assert 'id="evoArenaCompare"' in html
+    assert "擂台 PK 与版本演进对比" in html

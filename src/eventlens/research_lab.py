@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -571,6 +572,7 @@ def compute_natural_drifts(
             "pre_60m_pips": None,
             "pre_15m_pips": None,
             "pre_5m_pips": None,
+            "post_5m_pips": None,
             "post_15m_pips": None,
             "post_30m_pips": None,
             "post_60m_pips": None,
@@ -592,6 +594,7 @@ def compute_natural_drifts(
     pre_60, _ = _delta(-60, tol=900)
     pre_15, _ = _delta(-15, tol=480)
     pre_5, _ = _delta(-5, tol=240)
+    post_5, _ = _delta(5, tol=240)
     post_15, p15 = _delta(15, tol=480)
     post_30, _ = _delta(30, tol=600)
     post_60, p60 = _delta(60, tol=900)
@@ -605,6 +608,7 @@ def compute_natural_drifts(
         "pre_60m_pips": pre_60,
         "pre_15m_pips": pre_15,
         "pre_5m_pips": pre_5,
+        "post_5m_pips": post_5,
         "post_15m_pips": post_15,
         "post_30m_pips": post_30,
         "post_60m_pips": post_60,
@@ -869,13 +873,30 @@ def is_tradable_qualified_setup(
     allowed_sessions: tuple[str, ...] = ("london", "overlap"),
     min_r_net: float = 0.50,
     immediate_move_60m_pips: float | None = None,
+    immediate_move_15m_pips: float | None = None,
+    min_immediate_15m_pips: float = 4.0,
 ) -> tuple[bool, int | None]:
     """Identify tradable setups inside allowed liquidity sessions for anti-turtle miss penalties."""
     if session not in allowed_sessions:
         return False, None
+    r_long = (
+        float(long_eval["r_net"])
+        if long_eval and long_eval.get("available") and long_eval.get("r_net") is not None
+        else None
+    )
+    r_short = (
+        float(short_eval["r_net"])
+        if short_eval and short_eval.get("available") and short_eval.get("r_net") is not None
+        else None
+    )
     avail = [e for e in (long_eval, short_eval) if e and e.get("available")]
-    valid_rs = [float(e["r_net"]) for e in avail if e.get("r_net") is not None]
+    valid_rs = [r for r in (r_long, r_short) if r is not None]
     best_r = max(valid_rs) if valid_rs else 0.0
+    best_side: str | None = None
+    if r_long is not None and (r_short is None or r_long >= r_short):
+        best_side = "long"
+    elif r_short is not None:
+        best_side = "short"
     best_mfe = max([float(e.get("mfe_pips") or 0.0) for e in avail] or [0.0])
     tier_match = matched_tier is not None and matched_tier >= 2 and best_r > 0.0
     if immediate_move_60m_pips is None:
@@ -886,6 +907,16 @@ def is_tradable_qualified_setup(
         )
     if not qualified:
         return False, None
+    # Guard against delayed free-rider attribution: require directional movement within 15m
+    # so an idle headline 20+ minutes before a major macro print is not blamed for that print.
+    if immediate_move_15m_pips is not None and best_side is not None:
+        signed_15m = (
+            float(immediate_move_15m_pips)
+            if best_side == "long"
+            else -float(immediate_move_15m_pips)
+        )
+        if signed_15m < min_immediate_15m_pips:
+            return False, None
     tier = 3 if (matched_tier == 3 or best_mfe >= 25.0) else 2
     return True, tier
 
@@ -929,6 +960,7 @@ def score_decision_net_r(
             "r_net": round(r_net, 3),
             "mae_penalty": mae_penalty,
             "regime": "active_entry",
+            "best_side": norm_side,
         }
 
     # Flat decisions (HOLD / IGNORE_EVENT / AVOID)
@@ -943,9 +975,11 @@ def score_decision_net_r(
         else None
     )
     if has_qualified_setup:
-        pos_rs = [r for r in (r_long, r_short) if r is not None and r > 0.0]
-        if pos_rs:
-            best_r = max(pos_rs)
+        pos_pairs = [
+            (r, sd) for r, sd in ((r_long, "long"), (r_short, "short")) if r is not None and r > 0.0
+        ]
+        if pos_pairs:
+            best_r, best_side = max(pos_pairs, key=lambda pair: pair[0])
             if best_r >= min_qualified_r or setup_tier is not None:
                 mfe_long = float((long_eval or {}).get("mfe_pips") or 0.0)
                 mfe_short = float((short_eval or {}).get("mfe_pips") or 0.0)
@@ -958,6 +992,7 @@ def score_decision_net_r(
                     "regime": "missed_qualified_setup",
                     "missed_r": round(best_r, 3),
                     "miss_tier": 3 if is_t3 else 2,
+                    "best_side": best_side,
                 }
     if r_long is not None and r_short is not None and r_long < 0.0 and r_short < 0.0:
         return {
@@ -1007,12 +1042,27 @@ def evaluate_anti_turtle_gate(
     }
 
 
+_REVISION_SUFFIX_RE = re.compile(r":r\d+$")
+
+
+def article_base_id(event_id: Any) -> str | None:
+    """Return canonical article base ID for versioned `:rN` headlines, else None."""
+    if not event_id:
+        return None
+    eid = str(event_id).strip()
+    if not _REVISION_SUFFIX_RE.search(eid):
+        return None
+    return _REVISION_SUFFIX_RE.sub("", eid)
+
+
 def apply_event_cluster_dedup(
     records: list[dict[str, Any]],
     *,
     cluster_window_sec: int = 300,
+    dedup_article_revisions: bool = True,
+    wave_dedup_window_sec: int = 0,
 ) -> list[dict[str, Any]]:
-    """Deduplicate clustered macro headlines so single-position entries & misses score once."""
+    """Deduplicate clustered macro headlines, same-article `:rN` revisions, and same-wave misses."""
     if not records:
         return []
     window_sec = max(0, int(cluster_window_sec))
@@ -1094,6 +1144,108 @@ def apply_event_cluster_dedup(
                         row["cluster_primary"] = True
                         break
         deduped.extend(group)
+
+    # Pass 2: Collapse multiple `:r1..:rN` revisions of the same article across any time gap.
+    if dedup_article_revisions:
+        by_article: dict[str, list[dict[str, Any]]] = {}
+        for row in deduped:
+            base = article_base_id(row.get("event_id"))
+            if base is not None:
+                by_article.setdefault(base, []).append(row)
+        for art_rows in by_article.values():
+            if len(art_rows) <= 1:
+                continue
+            primaries = [r for r in art_rows if r.get("cluster_primary")]
+            if len(primaries) <= 1:
+                continue
+            active_p = [r for r in primaries if r.get("regime") == "active_entry"]
+            miss_p = [r for r in primaries if r.get("regime") == "missed_qualified_setup"]
+            avoid_p = [r for r in primaries if r.get("regime") == "avoided_two_way_trap"]
+            if active_p:
+                keeper = active_p[0]
+            elif miss_p:
+                keeper = miss_p[0]  # Earliest revision (e.g. r1) owns the article miss
+            elif avoid_p:
+                keeper = avoid_p[0]
+            else:
+                keeper = primaries[0]
+            for r in primaries:
+                if r is keeper:
+                    continue
+                r["cluster_primary"] = False
+                r["regime"] = "article_revision_dedup"
+                r["score"] = 0.0
+                r["r_net"] = 0.0
+                r["mae_penalty"] = 0.0
+
+    # Pass 3: Collapse same-direction misses/entries sharing the same price wave within wave_dedup_window_sec.
+    wave_sec = max(0, int(wave_dedup_window_sec))
+    if wave_sec > 0:
+        for side in ("long", "short"):
+            side_rows = [
+                r
+                for r in deduped
+                if r.get("cluster_primary")
+                and r.get("regime") in ("active_entry", "missed_qualified_setup")
+                and r.get("best_side") == side
+            ]
+            if len(side_rows) <= 1:
+                continue
+            waves: list[list[dict[str, Any]]] = []
+            wave_start_t = int(side_rows[0].get("t") or 0)
+            cur_wave: list[dict[str, Any]] = []
+            for r in side_rows:
+                ts = int(r.get("t") or 0)
+                if cur_wave and ts - wave_start_t > wave_sec:
+                    waves.append(cur_wave)
+                    cur_wave = [r]
+                    wave_start_t = ts
+                else:
+                    if not cur_wave:
+                        wave_start_t = ts
+                    cur_wave.append(r)
+            if cur_wave:
+                waves.append(cur_wave)
+
+            sgn = 1.0 if side == "long" else -1.0
+            for wave in waves:
+                if len(wave) <= 1:
+                    continue
+                has_entry = any(r.get("regime") == "active_entry" for r in wave)
+                if has_entry:
+                    for r in wave:
+                        if r.get("regime") == "missed_qualified_setup":
+                            r["cluster_primary"] = False
+                            r["regime"] = "wave_covered_by_entry"
+                            r["score"] = 0.0
+                            r["r_net"] = 0.0
+                            r["mae_penalty"] = 0.0
+                else:
+
+                    def _impulse_rank(row: dict[str, Any]) -> tuple[float, float, float, int]:
+                        p5 = (
+                            float(row["post_5m_pips"]) * sgn
+                            if row.get("post_5m_pips") is not None
+                            else -1e9
+                        )
+                        p15 = (
+                            float(row["post_15m_pips"]) * sgn
+                            if row.get("post_15m_pips") is not None
+                            else -1e9
+                        )
+                        sc = -(float(row["score"]) if row.get("score") is not None else 0.0)
+                        return (p5, p15, sc, -int(row.get("t") or 0))
+
+                    keeper = max(wave, key=_impulse_rank)
+                    for r in wave:
+                        if r is keeper:
+                            continue
+                        r["cluster_primary"] = False
+                        r["regime"] = "wave_dedup_miss"
+                        r["score"] = 0.0
+                        r["r_net"] = 0.0
+                        r["mae_penalty"] = 0.0
+
     return deduped
 
 
