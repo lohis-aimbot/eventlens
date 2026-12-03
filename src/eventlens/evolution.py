@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, Self
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, model_validator
 
@@ -70,16 +71,54 @@ ROLLBACK_CONSECUTIVE_LOSSES = 2
 ROLLBACK_LIVE_REALIZED_R = -2.0
 ROLLBACK_REWARD_SCORE_FLOOR = -1.5
 ARENA_CLUSTER_TRIGGER = 6
-ARENA_HOURS_TRIGGER = 48.0
-ARENA_COOLDOWN_HOURS = 6.0
+ARENA_HOURS_TRIGGER = 168.0
+ARENA_COOLDOWN_HOURS = 120.0
+ARENA_SCHEDULE_MODE = "weekly_weekend_pre_london"
 MAX_ARENA_SLICE_EVENTS = 14
 DEFAULT_MAX_DAILY_ARENA_LLM_CALLS = 60
+
+_NY_TZ = ZoneInfo("America/New_York")
+_LONDON_TZ = ZoneInfo("Europe/London")
 
 
 def _utc(dt: datetime) -> datetime:
     if dt.tzinfo is None or dt.utcoffset() is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+def is_weekly_arena_window(ts: datetime) -> bool:
+    """Return True during the weekly off-market / Monday pre-London Asian upgrade window.
+
+    Spans Friday 17:00 America/New_York (weekly FX close) through Monday 08:00 Europe/London
+    (just before Monday London open), ensuring zero mid-week switches while guaranteeing
+    execution after the 24x5 VM wakes up on Sunday night / Monday morning.
+    """
+    dt = _utc(ts)
+    ny = dt.astimezone(_NY_TZ)
+    ldn = dt.astimezone(_LONDON_TZ)
+    if ny.weekday() == 4 and ny.hour >= 17:
+        return True
+    if ny.weekday() in (5, 6):
+        return True
+    if ldn.weekday() == 0 and ldn.hour < 8:
+        return True
+    return False
+
+
+def next_weekly_arena_window_start(after: datetime) -> datetime:
+    """Return the earliest UTC timestamp >= `after` that falls inside `is_weekly_arena_window`."""
+    dt = _utc(after)
+    if is_weekly_arena_window(dt):
+        return dt
+    ny = dt.astimezone(_NY_TZ)
+    days_until_fri = (4 - ny.weekday()) % 7
+    fri_date = ny.date() + timedelta(days=days_until_fri)
+    fri_close_ny = datetime(fri_date.year, fri_date.month, fri_date.day, 17, 0, tzinfo=_NY_TZ)
+    if fri_close_ny < ny:
+        fri_date = fri_date + timedelta(days=7)
+        fri_close_ny = datetime(fri_date.year, fri_date.month, fri_date.day, 17, 0, tzinfo=_NY_TZ)
+    return fri_close_ny.astimezone(UTC)
 
 
 def _fmt_dec(val: Decimal) -> str:
@@ -1428,11 +1467,12 @@ async def run_evolution_tick(
     cli_demo_db: Path | None = None,
     llm_client: JSONModelClient | None = None,
     force_arena: bool = False,
+    enforce_weekly_window: bool = True,
     maturity_seconds: int = 14400,
     max_daily_arena_llm_calls: int = DEFAULT_MAX_DAILY_ARENA_LLM_CALLS,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
-    """Run one causal reward settlement, dual-trigger rollback check, and 6-cluster/48h Arena tick."""
+    """Run causal reward settlement, dual-trigger rollback check, and weekly off-market Arena."""
     del (
         observer_db
     )  # Query only lightweight runtime_events & live-quotes; never touch observer_payloads.
@@ -1760,7 +1800,7 @@ async def run_evolution_tick(
             store.record_run(summary)
             return summary
 
-        # Phase 4: Fast 6-Cluster / 48h Meta-Optimizer & Head-to-Head Arena
+        # Phase 4: Weekly Off-Market / Pre-London Meta-Optimizer & Head-to-Head Arena
         clusters_since_promo = sum(
             1
             for r in v5_settled
@@ -1772,18 +1812,27 @@ async def run_evolution_tick(
             if last_arena is not None
             else (ARENA_HOURS_TRIGGER if total_clusters >= 3 else 0.0)
         )
+        in_weekly_window = (not enforce_weekly_window) or is_weekly_arena_window(now)
+        cooldown_ok = last_arena is None or hours_since_arena >= ARENA_COOLDOWN_HOURS
         trigger_ready = total_clusters > 0 and (
             force_arena
             or (
-                (
+                in_weekly_window
+                and cooldown_ok
+                and (
                     clusters_since_promo >= ARENA_CLUSTER_TRIGGER
                     or hours_since_arena >= ARENA_HOURS_TRIGGER
                 )
-                and (last_arena is None or hours_since_arena >= ARENA_COOLDOWN_HOURS)
             )
         )
 
         if llm_client is None or not trigger_ready:
+            win_tag = "open" if in_weekly_window else "closed"
+            cd_tag = (
+                f"{hours_since_arena:.1f}h/{ARENA_COOLDOWN_HOURS:.0f}h"
+                if last_arena is not None
+                else "ready"
+            )
             summary = {
                 "run_at": now_iso,
                 "outcome": "settled_only" if total_clusters > 0 else "insufficient_data",
@@ -1799,7 +1848,8 @@ async def run_evolution_tick(
                 "live_realized_r": live_realized_r,
                 "llm_calls_used": 0,
                 "detail": (
-                    f"Settled {newly_settled_count} events; v5_clusters={clusters_since_promo}/{ARENA_CLUSTER_TRIGGER}; legacy={legacy_clusters}"
+                    f"Settled {newly_settled_count} events; v5_clusters={clusters_since_promo}/{ARENA_CLUSTER_TRIGGER}; "
+                    f"legacy={legacy_clusters}; weekly_window={win_tag}; cooldown={cd_tag}"
                 ),
             }
             store.record_run(summary)
@@ -2101,6 +2151,10 @@ def load_evolution_dashboard_summary(
             "legacy_benchmark_clusters": 0,
             "clusters_since_promotion": 0,
             "arena_cluster_target": ARENA_CLUSTER_TRIGGER,
+            "arena_schedule_mode": ARENA_SCHEDULE_MODE,
+            "arena_cooldown_hours": ARENA_COOLDOWN_HOURS,
+            "last_arena_at": None,
+            "next_arena_earliest_at": next_weekly_arena_window_start(datetime.now(UTC)).isoformat(),
             "consecutive_losses": 0,
             "rollback_loss_limit": ROLLBACK_CONSECUTIVE_LOSSES,
             "rollback_reward_floor": ROLLBACK_REWARD_SCORE_FLOOR,
@@ -2302,6 +2356,19 @@ def load_evolution_dashboard_summary(
                 }
             )
 
+        last_arena_row = next(
+            (r for r in arena_runs if r.get("outcome") in ("promoted", "no_upgrade")),
+            None,
+        )
+        last_arena_dt = _parse_iso(str(last_arena_row["run_at"])) if last_arena_row else None
+        now_utc = datetime.now(UTC)
+        earliest_base = (
+            max(now_utc, last_arena_dt + timedelta(hours=ARENA_COOLDOWN_HOURS))
+            if last_arena_dt is not None
+            else now_utc
+        )
+        next_arena_iso = next_weekly_arena_window_start(earliest_base).isoformat()
+
         return {
             "enabled": True,
             "active_version": active.version_id,
@@ -2316,6 +2383,10 @@ def load_evolution_dashboard_summary(
             "legacy_benchmark_clusters": legacy_clusters,
             "clusters_since_promotion": clusters_since_promo,
             "arena_cluster_target": ARENA_CLUSTER_TRIGGER,
+            "arena_schedule_mode": ARENA_SCHEDULE_MODE,
+            "arena_cooldown_hours": ARENA_COOLDOWN_HOURS,
+            "last_arena_at": last_arena_dt.isoformat() if last_arena_dt is not None else None,
+            "next_arena_earliest_at": next_arena_iso,
             "consecutive_losses": consec_losses,
             "rollback_loss_limit": ROLLBACK_CONSECUTIVE_LOSSES,
             "rollback_reward_floor": ROLLBACK_REWARD_SCORE_FLOOR,

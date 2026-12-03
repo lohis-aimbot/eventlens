@@ -1266,7 +1266,9 @@
           evoRulesTitle: "当前在役动态实战准则",
           evoArenaTitle: "擂台 PK 与版本演进对比（只高亮变动参数）",
           evoNoMisses: "暂无成熟考评事件 — 新闻走完 4 小时成熟窗后每 30 分钟自动结算。",
-          evoNoRules: "当前运行基线法则；攒满 6 个成熟簇或 48 小时将自动打擂升级。",
+          evoNoRules: "当前运行基线法则；每周休盘/周一欧盘前自动打擂升级（每 30 分钟持续结算与回滚保护）。",
+          evoWeeklySub: "每周休盘/周一欧盘前",
+          evoWeeklyNextPrefix: "每周 1 次 · 最早",
           evoNoVersions: "暂无版本演进记录。",
           evoStatusActive: "当前在役",
           evoStatusPromoted: "已晋级",
@@ -1420,7 +1422,9 @@
           evoRulesTitle: "Active Evolved Rules",
           evoArenaTitle: "Arena PK & Version Evolution (Changed Parameters Only)",
           evoNoMisses: "No matured scored clusters yet — auto-settled every 30m after 4h window.",
-          evoNoRules: "Running baseline policy; Arena triggers every 6 clusters or 48h.",
+          evoNoRules: "Running baseline policy; weekly Arena runs off-market / Mon pre-London (30m settlement & rollback stay active).",
+          evoWeeklySub: "Weekly · Weekend / Pre-London",
+          evoWeeklyNextPrefix: "Weekly · Next ≥",
           evoNoVersions: "No version evolution history yet.",
           evoStatusActive: "Active",
           evoStatusPromoted: "Promoted",
@@ -1958,6 +1962,9 @@
         const rewFloor = Number(evo.rollback_reward_floor ?? -1.5);
         const curClusters = Number(evo.clusters_since_promotion || 0);
         const targetClusters = Number(evo.arena_cluster_target || 6);
+        const nextArenaSub = evo.next_arena_earliest_at
+          ? `${t("evoWeeklyNextPrefix")} ${fmtTime(evo.next_arena_earliest_at)}`
+          : t("evoWeeklySub");
         el("evoMetricsGrid").innerHTML = `
           <div class="evo-metric-box">
             <span class="em-l">${esc(t("evoScoreLbl"))}</span>
@@ -1972,7 +1979,7 @@
           <div class="evo-metric-box">
             <span class="em-l">${esc(t("evoProgLbl"))}</span>
             <span class="em-v">${curClusters} / ${targetClusters}</span>
-            <span class="em-s">6 clusters or 48h Arena</span>
+            <span class="em-s">${esc(nextArenaSub)}</span>
           </div>
           <div class="evo-metric-box">
             <span class="em-l">${esc(t("evoGuardLbl"))}</span>

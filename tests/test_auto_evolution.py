@@ -514,7 +514,8 @@ def test_six_cluster_arena_vetoes_turtle_and_promotes_winner(tmp_path: Path) -> 
 
     evo_db = tmp_path / "evolution.sqlite"
     active_json = tmp_path / "active_strategy.json"
-    res = asyncio.run(
+    # 1) Mid-week Thursday (2026-11-19 03:00 UTC): settles 6 clusters, but weekly Arena window is closed
+    midweek = asyncio.run(
         run_evolution_tick(
             evolution_db=evo_db,
             active_strategy_path=active_json,
@@ -523,6 +524,24 @@ def test_six_cluster_arena_vetoes_turtle_and_promotes_winner(tmp_path: Path) -> 
             llm_client=fake_llm,
             maturity_seconds=14400,
             clock=lambda: start + timedelta(hours=18),
+        )
+    )
+    assert midweek["matured_clusters_total"] == 6
+    assert midweek["outcome"] == "settled_only"
+    assert midweek["llm_calls_used"] == 0
+    assert "weekly_window=closed" in midweek["detail"]
+
+    # 2) Monday pre-London Asian window (2026-11-23 04:00 UTC): weekly Arena triggers & promotes v5.1
+    mon_pre_london = datetime(2026, 11, 23, 4, 0, tzinfo=UTC)
+    res = asyncio.run(
+        run_evolution_tick(
+            evolution_db=evo_db,
+            active_strategy_path=active_json,
+            shadow_db=shd_db,
+            quotes_db=q_db,
+            llm_client=fake_llm,
+            maturity_seconds=14400,
+            clock=lambda: mon_pre_london,
         )
     )
     assert res["matured_clusters_total"] == 6
@@ -534,6 +553,47 @@ def test_six_cluster_arena_vetoes_turtle_and_promotes_winner(tmp_path: Path) -> 
     promoted_file = StrategyProfile.model_validate_json(active_json.read_text(encoding="utf-8"))
     assert promoted_file.version_id == "v5.1"
     assert promoted_file.max_same_direction_chase_5m_pips == Decimal("5.5")
+
+    # 3) Two hours later in the same Monday window: blocked by 120h weekly cooldown (at most once/week)
+    same_window = asyncio.run(
+        run_evolution_tick(
+            evolution_db=evo_db,
+            active_strategy_path=active_json,
+            shadow_db=shd_db,
+            quotes_db=q_db,
+            llm_client=fake_llm,
+            maturity_seconds=14400,
+            clock=lambda: mon_pre_london + timedelta(hours=2),
+        )
+    )
+    assert same_window["outcome"] == "settled_only"
+    assert same_window["llm_calls_used"] == 0
+    assert "weekly_window=open" in same_window["detail"]
+
+
+def test_weekly_arena_window_dst_and_next_start() -> None:
+    """Weekly Arena window spans Fri 17:00 NY -> Mon 08:00 London across winter & summer DST."""
+    from eventlens.evolution import is_weekly_arena_window, next_weekly_arena_window_start
+
+    # Winter (EST = UTC-5, GMT = UTC+0): Fri 22:00 UTC -> Mon 08:00 UTC
+    assert is_weekly_arena_window(datetime(2026, 12, 3, 5, 49, tzinfo=UTC)) is False  # Thu
+    assert (
+        is_weekly_arena_window(datetime(2026, 12, 4, 21, 59, tzinfo=UTC)) is False
+    )  # Fri 16:59 NY
+    assert is_weekly_arena_window(datetime(2026, 12, 4, 22, 0, tzinfo=UTC)) is True  # Fri 17:00 NY
+    assert is_weekly_arena_window(datetime(2026, 12, 6, 22, 0, tzinfo=UTC)) is True  # Sun VM wake
+    assert is_weekly_arena_window(datetime(2026, 12, 7, 7, 59, tzinfo=UTC)) is True  # Mon 07:59 LDN
+    assert is_weekly_arena_window(datetime(2026, 12, 7, 8, 0, tzinfo=UTC)) is False  # Mon 08:00 LDN
+
+    # Summer (EDT = UTC-4, BST = UTC+1): Fri 21:00 UTC -> Mon 07:00 UTC
+    assert is_weekly_arena_window(datetime(2026, 7, 3, 20, 59, tzinfo=UTC)) is False
+    assert is_weekly_arena_window(datetime(2026, 7, 3, 21, 0, tzinfo=UTC)) is True
+    assert is_weekly_arena_window(datetime(2026, 7, 6, 6, 59, tzinfo=UTC)) is True
+    assert is_weekly_arena_window(datetime(2026, 7, 6, 7, 0, tzinfo=UTC)) is False
+
+    # Next eligible window after Dec 7 23:49 UTC (Mon) jumps to Fri Dec 11 22:00 UTC
+    nxt = next_weekly_arena_window_start(datetime(2026, 12, 7, 23, 49, tzinfo=UTC))
+    assert nxt == datetime(2026, 12, 11, 22, 0, tzinfo=UTC)
 
 
 def test_live_strategy_reloader_hot_reloads_and_preserves_safety_floors(tmp_path: Path) -> None:
