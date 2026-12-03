@@ -27,6 +27,7 @@ from .research_lab import (
 )
 
 XAUUSD_LAB_SCHEMA_VERSION = "xauusd-lab-v1"
+XAUUSD_LAB_BUILD = "xauusd-lab-v1.2"
 
 # Verified Pepperstone Demo XAUUSD contract specs (from cTrader get_symbol_details)
 XAUUSD_PEPPERSTONE_SPECS: dict[str, Any] = {
@@ -1110,11 +1111,35 @@ def score_xauusd_arena_decisions(
 ) -> dict[str, Any]:
     """Score XAUUSD Arena decisions using EventLens Net-R, 15m/article/30m wave dedup & anti-turtle gate."""
     records: list[dict[str, Any]] = []
+    api_errors = 0
     for d in decisions:
+        raw_action = str(d.get("action") or "HOLD").strip().upper()
+        if raw_action == "LONG":
+            norm_action = "BUY"
+        elif raw_action == "SHORT":
+            norm_action = "SELL"
+        else:
+            norm_action = raw_action
+
+        if norm_action == "API_ERROR":
+            api_errors += 1
+
+        raw_side = d.get("side")
+        norm_side: str | None = (
+            str(raw_side).strip().lower()
+            if isinstance(raw_side, str) and raw_side.strip()
+            else None
+        )
+        if norm_side is None:
+            if norm_action == "BUY":
+                norm_side = "long"
+            elif norm_action == "SELL":
+                norm_side = "short"
+
         t2_sim = d.get("t2_sim") or {}
         sc = score_decision_net_r(
-            action=str(d.get("action") or "HOLD"),
-            side=d.get("side"),
+            action=norm_action,
+            side=norm_side,
             long_eval=t2_sim.get("long"),
             short_eval=t2_sim.get("short"),
             has_qualified_setup=bool(d.get("qualified_setup")),
@@ -1164,7 +1189,11 @@ def score_xauusd_arena_decisions(
             "capture_rate": s_gate["capture_rate"],
         }
 
+    ok_calls = len(decisions) - api_errors
     return {
+        "total_events": len(decisions),
+        "ok_calls": ok_calls,
+        "api_errors": api_errors,
         "scored_clusters": len(primaries),
         "entries": len(entries),
         "win_rate_pct": round(wins / len(entries) * 100.0, 1) if entries else None,

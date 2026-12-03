@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import ast
+import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from eventlens.xauusd_lab import (
+    XAUUSD_LAB_BUILD,
     build_xauusd_bars,
     build_xauusd_lab_bundle,
     build_xauusd_v5_system_prompt,
@@ -183,3 +189,119 @@ def test_build_xauusd_lab_bundle_and_arena_scoring() -> None:
     assert scored["win_rate_pct"] == 100.0
     assert scored["realized_r"] > 1.0
     assert scored["by_session"]["overlap"]["entries"] == 1
+    assert scored["total_events"] == 1
+    assert scored["ok_calls"] == 1
+    assert scored["api_errors"] == 0
+
+
+def test_score_xauusd_arena_handles_api_errors_and_long_short_actions() -> None:
+    assert XAUUSD_LAB_BUILD == "xauusd-lab-v1.2"
+    base_sim = {
+        "long": {
+            "available": True,
+            "sl_pips": 16.0,
+            "mfe_pips": 32.0,
+            "mae_pips": 2.0,
+            "r_net": 1.5,
+            "net_usd": 24.0,
+            "exit_reason": "take_profit",
+        },
+        "short": {
+            "available": True,
+            "sl_pips": 16.0,
+            "mfe_pips": 1.0,
+            "mae_pips": 16.0,
+            "r_net": -1.0,
+            "net_usd": -16.2,
+            "exit_reason": "stop_loss",
+        },
+    }
+    decisions = [
+        # Normalized LONG without explicit side -> derives long
+        {
+            "t": 1_763_640_000,
+            "event_uid": "ev:long",
+            "session": "overlap",
+            "category": "us_macro_fed",
+            "qualified_setup": True,
+            "qualified_tier": 2,
+            "action": "LONG",
+            "side": None,
+            "t2_sim": base_sim,
+        },
+        # Separated by > 30m so wave dedup keeps both clusters distinct
+        {
+            "t": 1_763_643_600,
+            "event_uid": "ev:short",
+            "session": "late_ny",
+            "category": "geopolitics_war",
+            "qualified_setup": False,
+            "qualified_tier": None,
+            "action": "SHORT",
+            "t2_sim": base_sim,
+        },
+        {
+            "t": 1_763_647_200,
+            "event_uid": "ev:err",
+            "session": "asian",
+            "category": "global_cb_macro",
+            "qualified_setup": False,
+            "qualified_tier": None,
+            "action": "API_ERROR",
+            "side": None,
+            "t2_sim": base_sim,
+        },
+    ]
+    scored = score_xauusd_arena_decisions(decisions=decisions)
+    assert scored["total_events"] == 3
+    assert scored["ok_calls"] == 2
+    assert scored["api_errors"] == 1
+    assert scored["entries"] == 2
+    assert scored["win_rate_pct"] == 50.0
+    assert scored["realized_r"] == pytest.approx(0.5)
+    assert scored["by_session"]["overlap"]["entries"] == 1
+    assert scored["by_session"]["late_ny"]["entries"] == 1
+
+    all_err = score_xauusd_arena_decisions(decisions=[decisions[2]])
+    assert all_err["total_events"] == 1
+    assert all_err["ok_calls"] == 0
+    assert all_err["api_errors"] == 1
+    assert all_err["win_rate_pct"] is None
+
+
+def test_xauusd_notebook_structure_privacy_and_json_parser() -> None:
+    nb_path = Path(__file__).resolve().parents[1] / "notebooks" / "stage_a_xauusd_lab.ipynb"
+    raw_nb = nb_path.read_text(encoding="utf-8")
+    assert "/Users/" not in raw_nb
+
+    nb = json.loads(raw_nb)
+    assert nb["nbformat"] == 4
+    code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+    assert len(code_cells) == 6
+    assert "xauusd-stage-a-v1.2" in "".join(code_cells[0]["source"])
+
+    # Extract and test Section 6's _parse_json_reply directly without Colab/matplotlib deps
+    sec6_src = "".join(code_cells[-1]["source"])
+    tree = ast.parse(sec6_src)
+    fn_nodes = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_parse_json_reply"
+    ]
+    assert len(fn_nodes) == 1
+    ns: dict[str, Any] = {"json": json, "re": re}
+    exec(compile(ast.Module(body=fn_nodes, type_ignores=[]), str(nb_path), "exec"), ns)
+    parse_fn = ns["_parse_json_reply"]
+
+    assert parse_fn('{"action": "BUY", "rationale": "Fed cut"}')["action"] == "BUY"
+    assert parse_fn('```json\n{"action": "SELL", "confidence": 0.9}\n```')["action"] == "SELL"
+    assert parse_fn('[{"action": "BUY", "rationale": "list"}]')["action"] == "BUY"
+    prose_res = parse_fn(
+        'Here is the decision:\n{"action": "HOLD", "rationale": "noise"}\nDone {ignored}.'
+    )
+    assert prose_res == {"action": "HOLD", "rationale": "noise"}
+
+    with pytest.raises(ValueError):
+        parse_fn("not json at all")
+    with pytest.raises(ValueError):
+        parse_fn("[]")
