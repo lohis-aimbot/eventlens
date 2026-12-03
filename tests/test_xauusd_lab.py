@@ -19,8 +19,10 @@ from eventlens.xauusd_lab import (
     check_xauusd_v5_risk_pass,
     classify_xauusd_catalyst,
     compute_xauusd_equity_sizing,
+    evaluate_xauusd_dual_track,
     resolve_xauusd_exit_templates,
     score_xauusd_arena_decisions,
+    simulate_xauusd_watchline_entry,
 )
 
 
@@ -60,10 +62,16 @@ def test_classify_xauusd_catalyst_keeps_gold_drivers_and_drops_noise() -> None:
         provider="investinglive",
         eurusd_filter_reason="no_eurusd_macro_relevance",
     )
-    assert ok is True and cat == "geopolitics_war"
+    assert ok is True and cat == "geopolitics_gold_flow"
 
     ok, cat, _ = classify_xauusd_catalyst(
         title="US November CPI +2.8% vs +3.0% expected; core slows",
+        provider="investinglive",
+    )
+    assert ok is True and cat == "us_macro_fed"
+
+    ok, cat, _ = classify_xauusd_catalyst(
+        title="Dallas Fed November manufacturing index 6.8 vs 13.4 prior",
         provider="investinglive",
     )
     assert ok is True and cat == "us_macro_fed"
@@ -73,19 +81,31 @@ def test_classify_xauusd_catalyst_keeps_gold_drivers_and_drops_noise() -> None:
         provider="investinglive",
         eurusd_filter_reason="no_eurusd_macro_relevance",
     )
-    assert ok is True and cat == "gold_metals_flow"
+    assert ok is True and cat == "geopolitics_gold_flow"
 
-    # Single stocks, technical wraps, unreleased calendar, and county stats are rejected
-    for bad_title, bad_fr in (
-        ("Nvidia stock plunges after hours", "no_eurusd_macro_relevance"),
-        ("Gold price analysis: sellers test 200-hour moving average", None),
-        ("investingLive European session wrap: equities mixed", None),
-        ("GDP by County and Personal Income by County, 2025", None),
-        ("US CPI Schedule", "unreleased_calendar_schedule"),
+    # European/non-US CBs, single stocks, wraps, analyst views, previews, and county stats are rejected
+    for bad_title, bad_prov, bad_fr in (
+        ("Eurozone November preliminary CPI +3.7% vs +3.9% y/y expected", "investinglive", None),
+        ("Christine Lagarde: Hearing of the Committee on Economic Affairs", "ecb", None),
+        ("Switzerland Q3 GDP -0.1% vs +0.2% q/q expected", "investinglive", None),
+        (
+            "WTI crude oil settles at $86.41, up 4.87%. Can buyers carry it to $89?",
+            "investinglive",
+            None,
+        ),
+        ("US 10-year yield tops 5%. European stocks close higher.", "investinglive", None),
+        ("HSBC flags $3,400 as gold's next big test", "investinglive", None),
+        ("US PCE preview: inflation seen near 3.8%", "investinglive", None),
+        ("Nvidia stock plunges after hours", "investinglive", "no_eurusd_macro_relevance"),
+        ("Gold chart of the day: Buyers find their feet", "investinglive", None),
+        ("investingLive European session wrap: equities mixed", "investinglive", None),
+        ("GDP by County and Personal Income by County, 2025", "us_bea", None),
+        ("US CPI Schedule", "forexfactory", "unreleased_calendar_schedule"),
+        ("US Initial Jobless Claims", "investinglive", "baseline_no_eurusd_macro_relevance"),
     ):
         bad_ok, _, _ = classify_xauusd_catalyst(
             title=bad_title,
-            provider="investinglive",
+            provider=bad_prov,
             eurusd_filter_reason=bad_fr,
         )
         assert bad_ok is False, bad_title
@@ -180,22 +200,113 @@ def test_build_xauusd_lab_bundle_and_arena_scoring() -> None:
     bundle = build_xauusd_lab_bundle(raw_m1_bars=raw_bars, eurusd_chart_lab=eur_mock)
     assert len(bundle["events"]) == 1
     ev = bundle["events"][0]
-    assert ev["category"] == "geopolitics_war"
+    assert ev["category"] == "geopolitics_gold_flow"
     assert ev["qualified_setup"] is True
     assert ev["post_15m_usd"] > 10.0
+    assert "t2_watchline_sim" in ev
 
     scored = score_xauusd_arena_decisions(decisions=[{**ev, "action": "BUY", "side": "long"}])
     assert scored["entries"] == 1
     assert scored["win_rate_pct"] == 100.0
     assert scored["realized_r"] > 1.0
     assert scored["by_session"]["overlap"]["entries"] == 1
+    assert scored["by_catalyst_group"]["geopolitics_gold_flow"]["entries"] == 1
     assert scored["total_events"] == 1
     assert scored["ok_calls"] == 1
     assert scored["api_errors"] == 0
 
 
+def test_watchline_pullback_fill_and_dual_track_evaluation() -> None:
+    start = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    # Build bars: +$12 surge into minute 60, -$5 pullback at minute 63, then +$45 rally
+    bars = []
+    px = 3600.0
+    for i in range(240):
+        ts = start + timedelta(minutes=i)
+        if 55 <= i <= 60:
+            delta = 2.0
+        elif 61 <= i <= 64:
+            delta = -1.8
+        elif 65 <= i < 115:
+            delta = 1.0
+        else:
+            delta = 0.0
+        o = round(px, 2)
+        c = round(px + delta, 2)
+        h = round(max(o, c) + 0.3, 2)
+        lo = round(min(o, c) - 0.3, 2)
+        bars.append(
+            {
+                "timestamp": ts.isoformat().replace("+00:00", "Z"),
+                "open": o,
+                "high": h,
+                "low": lo,
+                "close": c,
+                "volume": 100,
+            }
+        )
+        px = c
+
+    agg = build_xauusd_bars(bars)
+    ev_ts = int((start + timedelta(minutes=60)).timestamp())
+    wl_sim = simulate_xauusd_watchline_entry(
+        agg["bars_m1"], ev_ts, "long", pre_5m_usd=12.0, h1_atr_usd=18.0
+    )
+    assert wl_sim["filled"] is True
+    assert wl_sim["wait_min"] <= 10
+    assert wl_sim["r_net"] > 1.5
+
+    raw_dec = {
+        "t": ev_ts,
+        "iso": (start + timedelta(minutes=60)).isoformat(),
+        "event_uid": "ev:ism:1",
+        "session": "overlap",
+        "category": "us_macro_fed",
+        "provider": "investinglive",
+        "title": "US ISM PMI miss",
+        "qualified_setup": True,
+        "qualified_tier": 2,
+        "anchor_mid": 3612.0,
+        "h15m": 3612.5,
+        "l15m": 3600.0,
+        "pre_1m_usd": 2.4,
+        "pre_5m_usd": 12.0,
+        "pre_60m_usd": 12.0,
+        "pre_240m_usd": 12.0,
+        "post_15m_usd": 10.0,
+        "post_60m_usd": 40.0,
+        "raw_action": "BUY",
+        "confidence": 0.9,
+        "rationale": "Weak ISM boosts Gold",
+        "t2_sim": {
+            "long": {
+                "available": True,
+                "sl_pips": 18.0,
+                "mfe_pips": 40.0,
+                "mae_pips": 6.0,
+                "r_net": 1.8,
+                "net_usd": 32.0,
+                "exit_reason": "take_profit",
+            },
+            "short": None,
+        },
+        "t2_watchline_sim": {"long": wl_sim, "short": {"available": True, "filled": False}},
+    }
+    dual = evaluate_xauusd_dual_track(raw_decisions=[raw_dec], oos_split_ts=ev_ts + 3600)
+    # Track 1 (Market-Only) rejects stretched chase_5m (+$12)
+    assert dual["market_only"]["entries"] == 0
+    # Track 2 (Market + 45m Watchline) fills on the 3-minute pullback and wins!
+    assert dual["market_plus_watchline"]["entries"] == 1
+    assert dual["market_plus_watchline"]["watchline_entries"] == 1
+    assert dual["market_plus_watchline"]["watchline_stats"]["filled_within_45m"] == 1
+    assert dual["market_plus_watchline"]["realized_r"] > 1.5
+    assert dual["market_plus_watchline"]["by_period"]["first_half_us_data"]["entries"] == 1
+    assert len(dual["decision_rows"]) == 1
+    assert dual["decision_rows"][0]["watchline_channel"] == "watchline_45m"
+
+
 def test_score_xauusd_arena_handles_api_errors_and_long_short_actions() -> None:
-    assert XAUUSD_LAB_BUILD == "xauusd-lab-v1.2"
+    assert XAUUSD_LAB_BUILD == "xauusd-lab-v2.0"
     base_sim = {
         "long": {
             "available": True,
@@ -279,11 +390,12 @@ def test_xauusd_notebook_structure_privacy_and_json_parser() -> None:
     code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
     assert len(code_cells) == 6
     cell1_src = "".join(code_cells[0]["source"])
-    assert "xauusd-stage-a-v1.4" in cell1_src
+    assert "xauusd-stage-a-v2.0" in cell1_src
     # Guard against dotted find_spec("eventlens.xauusd_lab") crashing on fresh Colab runtimes
     assert "def _has_module(" in cell1_src
     assert 'find_spec("eventlens.xauusd_lab")' not in cell1_src
     assert "import httpx" in "".join(code_cells[-1]["source"])
+    assert "xauusd_v2_arena_summary.json" in "".join(code_cells[-1]["source"])
 
     # Extract and test Section 6's _parse_json_reply directly without Colab/matplotlib deps
     sec6_src = "".join(code_cells[-1]["source"])

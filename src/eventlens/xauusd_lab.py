@@ -26,8 +26,8 @@ from .research_lab import (
     split_chronological_oos,
 )
 
-XAUUSD_LAB_SCHEMA_VERSION = "xauusd-lab-v1"
-XAUUSD_LAB_BUILD = "xauusd-lab-v1.2"
+XAUUSD_LAB_SCHEMA_VERSION = "xauusd-lab-v2"
+XAUUSD_LAB_BUILD = "xauusd-lab-v2.0"
 
 # Verified Pepperstone Demo XAUUSD contract specs (from cTrader get_symbol_details)
 XAUUSD_PEPPERSTONE_SPECS: dict[str, Any] = {
@@ -43,6 +43,7 @@ XAUUSD_PEPPERSTONE_SPECS: dict[str, Any] = {
 }
 
 XAUUSD_SESSIONS: tuple[str, ...] = ("asian", "london", "overlap", "late_ny")
+XAUUSD_CATALYST_GROUPS: tuple[str, ...] = ("us_macro_fed", "geopolitics_gold_flow")
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,10 @@ XAUUSD_V5_GUARDRAILS: dict[str, float] = {
     "pullback_1m_min_usd": 2.5,
     "pullback_retrace_15m_min_usd": 4.0,
     "pullback_retrace_5m_ratio": 0.35,
+    "watchline_ttl_min": 45.0,
+    "watchline_min_retrace_usd": 3.5,
+    "watchline_max_retrace_usd": 8.0,
+    "watchline_retrace_5m_ratio": 0.40,
     "max_countertrend_4h_usd": 45.0,
     "moderate_countertrend_4h_usd": 22.0,
     "moderate_countertrend_1h_cap_usd": 14.0,
@@ -97,71 +102,61 @@ _EXCLUDED_FILTER_REASONS = frozenset(
         "baseline_technical_or_non_macro_category",
         "rapid_revision_cooldown",
         "revision_no_substantive_text_delta",
+        "technical_or_non_macro_category",
     }
 )
 
 _TECH_OR_NOISE_RE = re.compile(
-    r"\b("
-    r"technical analysis|technical ceiling|moving average|100-day|200-day|200-hour|"
-    r"red box|key ma target|session wrap|it'?s a wrap|weekly outlook|market outlook|"
-    r"reader questions|financial literacy|digital euro|gdp by county|"
-    r"nvidia|apple|tesla|microsoft|meta|amazon|google|alphabet|warren buffet|"
-    r"netflix|walmart|boeing|disney|dow rises|nasdaq|s&p 500 closes|dax and ibex|"
-    r"us stocks close|bitcoin|ethereum|solana|xrp|dogecoin|altcoin|crypto|coinbase|"
-    r"natural gas storage|travel has gone|"
-    r"consumer staple|charting|price analysis: sellers"
-    r")\b",
+    r"("
+    r"technical|chart of the day|charting|moving average|100-day|200-day|200-hour|key level|key ma|"
+    r"wrap|kickstart|what are the main events|economic and event calendar|weekly outlook|market outlook|"
+    r"close higher|closes higher|close lower|closes lower|settles at|can buyers|can sellers|"
+    r"rebound pauses|extends gains|extends losses|begins to find|finds some footing|holds near|"
+    r"caught between|breaks below|breakout|what next\?|what to watch|what i'?m watching|here'?s what|"
+    r"weigh on gold|preview:|why markets|what really drives|reader questions|financial literacy|learn |"
+    r"says saxo|hsbc flags|goldman|morgan stanley|jpmorgan|bank of america|citigroup|ubs |deutsche bank|analysts|"
+    r"nvidia|apple|tesla|microsoft|meta|amazon|google|alphabet|netflix|walmart|boeing|disney|spacex|musk|buffet|"
+    r"dow |nasdaq|s&p 500|dax |ibex|us stocks|stock futures|bitcoin|ethereum|solana|xrp|dogecoin|altcoin|crypto|coinbase|"
+    r"eur/usd|eurusd|gbp/usd|gbpusd|usd/jpy|usdjpy|aud/usd|audusd|usd/cad|usdcad|nzd/usd|nzdusd|usd/chf|usdchf|indian rupee|"
+    r"eurozone|ecb|lagarde|lane|schnabel|de cos|knot|nagel|cipollone|german|germany|france|french|spain|spanish|italy|italian|"
+    r"swiss|switzerland|snb|boe|bailey|uk |britain|british|boj|ueda|japan|japanese|tokyo|rba|australia|aussie|boc|canada|canadian|"
+    r"outdoor recreation|multinational enterprises|gdp by county|personal income by county|"
+    r"underserved communities|future of ai|tokenized markets|opening remarks|tentative schedule|productivity puzzles|"
+    r"natural gas storage|eia weekly|crude oil inventories|private inventory survey|blames the election|"
+    r"out of public view|icymi:|warsh'?s 2018|travel has gone|digital euro|oil remains supported|oil is caught|oil extends"
+    r")",
     re.IGNORECASE,
 )
 
+# Track A: Pure US Hard Macro Releases, Fed Monetary Policy & US Treasury Auctions
 _US_MACRO_FED_RE = re.compile(
-    r"\b("
-    r"fomc|federal reserve|fed'?s|powell|waller|williams|goolsbee|jefferson|bostic|"
-    r"kashkari|bowman|cook|barr|daly|hammack|musalem|schmid|mirans?|bessent|"
-    r"(?:us|u\.s\.|usa)\s+(?:\w+\s+){0,2}(?:cpi|pce|ppi|gdp|pmi|ism|retail|inflation|jobs|employment|housing|construction)|"
-    r"core cpi|core pce|pce|ppi|nonfarm|non-farm|nfp|payroll|adp|"
-    r"jolts|job openings|jobless|initial claims|ism manufacturing|ism services|"
-    r"s&p global pmi|retail sales|philly fed|empire state|michigan|consumer confidence|"
-    r"durable goods|treasury|real yields?|bond yields?|rate hike|rate cut|"
-    r"federal budget deficit|fiscal deficit|us dollar|u\.s\. dollar|dxy"
-    r")\b",
+    r"("
+    r"\b(?:us|u\.s\.|usa)\s+(?:\w+\s+){0,3}(?:cpi|pce|ppi|gdp|pmi|ism|retail sales|nonfarm|non-farm|nfp|payroll|adp|"
+    r"jobless|initial claims|jolts|job openings|durable goods|consumer confidence|michigan|philly fed|empire state|"
+    r"housing starts|building permits|new home sales|existing home sales|pending home sales|trade balance|"
+    r"industrial production|factory orders|business inventories|treasury sells|treasury auctions?|budget)\b|"
+    r"\b(?:core cpi|core pce|us initial jobless claims|us weekly initial|us november|us october|us september|us q3|us q4|"
+    r"adp national employment|ism manufacturing|ism services|s&p global us|november usa final|nahb housing|dallas fed)\b|"
+    r"\b(?:fomc|minutes of the federal open market|discount rate meetings|"
+    r"fed'?s\s+(?:powell|waller|williams|goolsbee|jefferson|bostic|kashkari|bowman|cook|barr|daly|hammack|musalem|schmid|miran|warsh)|"
+    r"powell\b|treasury sells \$|high yield of [0-9]|bessent\b)\b"
+    r")",
     re.IGNORECASE,
 )
 
-_GEOPOLITICS_WAR_RE = re.compile(
-    r"\b("
-    r"iran|iranian|hormuz|middle east|israel|gaza|hezbollah|yemen|houthi|red sea|"
-    r"russia|russian|ukraine|ukrainian|putin|zelensky|nato|"
-    r"tariff|tariffs|trade war|sanction|sanctions|embargo|"
-    r"trump|white house|pentagon|military|airstrike|strike|missile|mine strike|"
-    r"supertanker|warship|ceasefire|peace talks|nuclear|escalat|de-escalat|"
-    r"china-?u\.?s\.?|us-?china|cuba|venezuela|taiwan|geopolit"
-    r")\b",
-    re.IGNORECASE,
-)
-
-_GOLD_METALS_RE = re.compile(
-    r"\b("
-    r"gold|xau|xauusd|bullion|precious metal|silver|central bank buying|"
-    r"gold etf|index fund buying|gold reserve|pboc|shanghai gold|comex"
-    r")\b",
-    re.IGNORECASE,
-)
-
-_ENERGY_INFLATION_RE = re.compile(
-    r"\b("
-    r"crude oil|oil prices?|brent|wti|opec|oil shock|energy shock|pipeline|"
-    r"saudi production|oil supply|shipping"
-    r")\b",
-    re.IGNORECASE,
-)
-
-_GLOBAL_CB_MACRO_RE = re.compile(
-    r"\b("
-    r"ecb|lagarde|lane|schnabel|de cos|knot|nagel|cipollone|eurozone|german|"
-    r"boe|bailey|boj|ueda|pboc|rba|boc|snb|bank of japan|bank of england|"
-    r"inflation|cpi|pmi|gdp|central bank|interest rate|yield curve|intervention"
-    r")\b",
+# Track B: Hard Geopolitics / War / Tariffs & Central Bank / Physical Gold Flows
+_HARD_GEO_GOLD_RE = re.compile(
+    r"("
+    r"\b(?:iran|iranian|irgc|hormuz|israel|israeli|gaza|hezbollah|houthi|yemen|red sea|ukraine|russia|russian|putin|zelensky|nato)\b"
+    r".*\b(?:strike|strikes|airstrike|missile|attack|attacks|blockade|sank|mine|war|warship|ceasefire|peace|deal|talks|nuclear|sanction|sanctions|seize|escalat|retaliat|ultimatum|troops)\b|"
+    r"\b(?:strike|strikes|airstrike|missile|attack|blockade|ceasefire|peace|sanction|sanctions)\b"
+    r".*\b(?:iran|irgc|hormuz|israel|gaza|ukraine|russia|middle east|gulf|tanker|supertanker)\b|"
+    r"\b(?:trump|white house|china|beijing|ustr|commerce department)\b"
+    r".*\b(?:tariff|tariffs|trade war|retaliat|embargo|sanction|sanctions|deal with iran|iran)\b|"
+    r"\b(?:central bank|pboc|rbi|imf|world gold council|comex|shanghai gold|spdr|gld)\b"
+    r".*\b(?:gold|bullion|tonnes?|reserves?|buying|brings.*home)\b|"
+    r"\bgold\b.*\b(?:etf|index fund buying|central bank|reserves?|tonnes?|margin hike|margin requirement|comex|shanghai)\b"
+    r")",
     re.IGNORECASE,
 )
 
@@ -173,49 +168,52 @@ def classify_xauusd_catalyst(
     provider: str = "",
     eurusd_filter_reason: str | None = None,
 ) -> tuple[bool, str, str]:
-    """Classify whether a raw news item is an eligible fundamental catalyst for XAUUSD."""
+    """Classify whether a raw news item is a strictly pure Gold-native hard catalyst.
+
+    Excludes 100% of European / non-US central banks, FX crosses, session wraps,
+    technical charts, previews, and analyst commentary. Returns only:
+    - ``us_macro_fed``: US hard macro data, Fed policy, US Treasury auctions
+    - ``geopolitics_gold_flow``: Hard war/tariff shocks & physical/central-bank gold flows
+    """
+    prov = str(provider or "").strip().lower()
+    if prov in ("ecb", "forexfactory", "wallstreetcn"):
+        return False, "excluded", f"non_gold_or_backfill_provider:{prov}"
+
     fr = str(eurusd_filter_reason or "").strip()
-    if fr in _EXCLUDED_FILTER_REASONS or fr.startswith("bundled_into:"):
+    if fr in _EXCLUDED_FILTER_REASONS or fr.startswith(("baseline_", "bundled_into:")):
         return False, "excluded", fr or "excluded"
 
-    blob = f"{title} {snippet}".strip()
-    if not blob:
+    clean_title = title.strip()
+    if not clean_title:
         return False, "excluded", "empty_text"
-    if _TECH_OR_NOISE_RE.search(title) or _TECH_OR_NOISE_RE.search(blob[:220]):
-        # Allow genuine fundamental gold/macro headlines even if snippet mentions a level,
-        # unless the headline itself is clearly technical / wrap / stock noise.
-        if _TECH_OR_NOISE_RE.search(title):
-            return False, "noise", "technical_stock_or_wrap_noise"
+    if _TECH_OR_NOISE_RE.search(clean_title):
+        return False, "noise", "non_gold_wrap_opinion_or_europe_noise"
 
-    if provider == "fed":
-        return True, "us_macro_fed", "official_fed"
-    if provider == "us_bea":
-        if "county" in title.lower():
-            return False, "noise", "lagged_county_stats"
-        return True, "us_macro_fed", "official_us_bea"
-
-    if _GEOPOLITICS_WAR_RE.search(blob):
-        return True, "geopolitics_war", "geopolitical_or_tariff_catalyst"
-    if _US_MACRO_FED_RE.search(blob):
-        return True, "us_macro_fed", "us_macro_or_real_yield_catalyst"
-    if _GOLD_METALS_RE.search(blob):
-        if "analysis:" in title.lower() or "levels" in title.lower() or "ma" in title.lower():
-            return False, "noise", "gold_technical_recap"
-        return True, "gold_metals_flow", "gold_fundamental_or_flow_catalyst"
-    if _ENERGY_INFLATION_RE.search(blob):
-        if "analysis:" in title.lower() or "eia weekly" in title.lower():
-            return False, "noise", "routine_oil_inventory_or_chart"
-        return True, "energy_inflation", "energy_supply_inflation_catalyst"
-    if provider == "ecb" or _GLOBAL_CB_MACRO_RE.search(blob):
-        if provider == "ecb" and not re.search(
-            r"\b(rate|inflation|hike|cut|policy|speech|interview|cpi|tariff|oil|war)\b",
-            blob,
+    if prov == "fed":
+        if re.search(
+            r"\b(fomc|minutes|monetary policy|economy|inflation|rate|employment|outlook)\b",
+            clean_title,
             re.IGNORECASE,
         ):
-            return False, "noise", "ecb_non_policy_release"
-        return True, "global_cb_macro", "global_cb_or_macro_catalyst"
+            return True, "us_macro_fed", "official_fed_policy"
+        return False, "noise", "fed_non_policy_speech"
 
-    return False, "noise", "no_xauusd_catalyst"
+    if prov == "us_bea":
+        if re.search(
+            r"\b(gdp|gross domestic product|pce|personal income and outlays|trade)\b",
+            clean_title,
+            re.IGNORECASE,
+        ):
+            return True, "us_macro_fed", "official_us_bea_macro"
+        return False, "noise", "lagged_or_non_macro_bea"
+
+    if _US_MACRO_FED_RE.search(clean_title):
+        return True, "us_macro_fed", "us_hard_macro_or_fed_catalyst"
+
+    if _HARD_GEO_GOLD_RE.search(clean_title):
+        return True, "geopolitics_gold_flow", "hard_geopolitics_or_gold_flow_catalyst"
+
+    return False, "noise", "no_pure_gold_hard_catalyst"
 
 
 def resolve_xauusd_exit_templates(h1_atr_usd: float = 18.0) -> tuple[XauExitTemplateSpec, ...]:
@@ -699,6 +697,102 @@ def simulate_xauusd_exit_templates(
     }
 
 
+def simulate_xauusd_watchline_entry(
+    bars_m1: list[dict[str, Any]],
+    entry_ts: int,
+    side: str,
+    *,
+    pre_5m_usd: float | None = None,
+    h1_atr_usd: float = 18.0,
+    max_wait_min: int = int(XAUUSD_V5_GUARDRAILS["watchline_ttl_min"]),
+    commission_roundtrip_usd: float = XAUUSD_PEPPERSTONE_SPECS[
+        "razor_commission_roundtrip_usd_per_oz"
+    ],
+    m1_ts: list[int] | None = None,
+) -> dict[str, Any]:
+    """Causally simulate a 45m pullback Watchline limit entry followed by T2_mid_swing exit."""
+    if side not in ("long", "short"):
+        raise ValueError(f"Unsupported side: {side}")
+    ts_idx = m1_ts if m1_ts is not None else [int(b["t"]) for b in bars_m1]
+    entry_bar = _price_at_timestamp(bars_m1, ts_idx, entry_ts, tolerance_sec=600)
+    if entry_bar is None:
+        return {"available": False, "filled": False, "reason": "no_entry_bar"}
+
+    sgn = 1.0 if side == "long" else -1.0
+    same_dir_5m = max(0.0, sgn * float(pre_5m_usd or 0.0))
+    retrace_usd = round(
+        max(
+            XAUUSD_V5_GUARDRAILS["watchline_min_retrace_usd"],
+            min(
+                XAUUSD_V5_GUARDRAILS["watchline_max_retrace_usd"],
+                same_dir_5m * XAUUSD_V5_GUARDRAILS["watchline_retrace_5m_ratio"],
+            ),
+        ),
+        2,
+    )
+    anchor_px = float(entry_bar["ac"]) if side == "long" else float(entry_bar["bc"])
+    limit_px = (
+        round(anchor_px - retrace_usd, 2) if side == "long" else round(anchor_px + retrace_usd, 2)
+    )
+
+    entry_t = int(entry_bar["t"])
+    deadline_t = entry_t + max(1, int(max_wait_min)) * 60
+    scan_idx = bisect_left(ts_idx, entry_t + 60)
+    fill_idx: int | None = None
+    while scan_idx < len(bars_m1) and ts_idx[scan_idx] <= deadline_t:
+        fb = bars_m1[scan_idx]
+        if side == "long" and float(fb["al"]) <= limit_px:
+            fill_idx = scan_idx
+            break
+        if side == "short" and float(fb["bh"]) >= limit_px:
+            fill_idx = scan_idx
+            break
+        scan_idx += 1
+
+    if fill_idx is None:
+        return {
+            "available": True,
+            "filled": False,
+            "side": side,
+            "limit_px": limit_px,
+            "retrace_usd": retrace_usd,
+            "wait_min": max_wait_min,
+            "reason": "watchline_expired_45m",
+        }
+
+    fill_bar = bars_m1[fill_idx]
+    fill_t = int(fill_bar["t"])
+    t2_tmpl = resolve_xauusd_exit_templates(h1_atr_usd=h1_atr_usd)[1]
+    sim = _simulate_xau_exit_spec(
+        bars_m1,
+        ts_idx,
+        fill_bar,
+        limit_px,
+        fill_idx + 1,
+        side,
+        t2_tmpl,
+        commission_roundtrip_usd,
+    )
+    if not sim.get("available"):
+        return {
+            "available": False,
+            "filled": False,
+            "side": side,
+            "limit_px": limit_px,
+            "retrace_usd": retrace_usd,
+            "reason": "no_future_bars_after_fill",
+        }
+    return {
+        **sim,
+        "filled": True,
+        "entry_channel": "watchline_45m",
+        "limit_px": limit_px,
+        "retrace_usd": retrace_usd,
+        "fill_t": fill_t,
+        "wait_min": max(1, int((fill_t - entry_t) // 60)),
+    }
+
+
 def compute_xauusd_equity_sizing(
     templates: tuple[XauExitTemplateSpec, ...],
     *,
@@ -775,28 +869,31 @@ def check_xauusd_v5_risk_pass(
 
 
 def build_xauusd_v5_system_prompt(h1_atr_usd: float = 18.0) -> str:
-    """Render Gold-adapted Strategy v5 system prompt for Colab blind OOS Arena."""
+    """Render strictly pure Gold-native Strategy v5-XAU v2 system prompt for Colab Arena."""
     t2 = resolve_xauusd_exit_templates(h1_atr_usd)[1]
-    chase_p = XAUUSD_V5_GUARDRAILS["prompt_chase_5m_usd"]
+    chase_p = XAUUSD_V5_GUARDRAILS["max_chase_5m_usd"]
     htf_hard = XAUUSD_V5_GUARDRAILS["max_countertrend_4h_usd"]
     htf_mod = XAUUSD_V5_GUARDRAILS["moderate_countertrend_4h_usd"]
     htf_1h = XAUUSD_V5_GUARDRAILS["moderate_countertrend_1h_cap_usd"]
     return (
-        "你是 XAU/USD（现货黄金）日内宏观与地缘事件交易专家（Strategy v5-XAU）。"
-        "每次收到一条原始快讯/宏观数据、含 1m/5m/15m/1h/4h 因果涨跌幅（单位：美元/盎司 USD）的实时盘面轨迹，"
+        "你是 XAU/USD（现货黄金）日内一手硬催化交易专家（Strategy v5-XAU v2 · 纯黄金原生版）。"
+        "输入已过滤所有欧洲/非美央行和盘后综述噪音，只保留美国宏观/实际利率、硬地缘冲突与央行/ETF黄金资金流，"
+        "同时附带 1m/5m/15m/1h/4h 因果涨跌幅（单位：美元/盎司 USD）。"
         "请严格输出一个合法 JSON 对象（不要 Markdown 代码块）：\n"
-        '{"action":"BUY|SELL|HOLD","confidence":0.0-1.0,"catalyst_type":"us_macro_fed|geopolitics_war|gold_metals_flow|energy_inflation|global_cb_macro|noise",'
-        '"rationale":"1-2句简体中文，写清核心催化、1h/4h趋势和防追高判断"}\n\n'
-        "黄金核心交易逻辑：\n"
-        "1. 有效催化：美国就业/通胀/PMI/GDP预期差、美联储官员讲话与美债实际利率变化、中东/霍尔木兹/俄乌/关税等实质地缘避险升级或缓和、"
-        "原油供给冲击引发的通胀预期、全球央行购金/流动性大事件。纯盘面回顾或无新信息的泛泛评论输出 HOLD。\n"
-        "2. 因果方向：利空美元/降息预期升温/实际利率下行/地缘战争或关税升级 → 偏多黄金 BUY；"
-        "强美国数据/鹰派美联储/实际利率飙升/地缘明显缓和停火 → 偏空黄金 SELL。\n"
-        f"3. 4h 趋势护栏与防追高（黄金 ATR 标定）：\n"
+        '{"action":"BUY|SELL|HOLD","confidence":0.0-1.0,"catalyst_type":"us_macro_fed|geopolitics_gold_flow|noise",'
+        '"rationale":"1-2句简体中文，写清核心催化预期差、实际利率/避险逻辑、1h/4h趋势位置"}\n\n'
+        "黄金核心因果纪律（只打纯黄金逻辑）：\n"
+        "1. 利多黄金 BUY：美国宏观硬数据明显弱于预期（失业/初请走高、PMI/ISM/GDP/通胀低于预期）、美联储释放鸽派降息或担忧经济信号、"
+        "美债拍卖需求强劲压低收益率、中东/霍尔木兹/俄乌突发军事打击或重大升级、实质关税冲突爆发、央行大额增持/运回黄金或大额 ETF 买盘。\n"
+        "2. 利空黄金 SELL：美国硬数据显著强于预期（强就业/强GDP/强ISM/热通胀推高实际利率）、美联储官员鹰派表态支持加息或维持高利率、"
+        "美债拍卖遇冷推高实际收益率、中东/俄乌突发实质停火或外交缓和协议。\n"
+        "3. 必须输出 HOLD 的情况：数据基本符合预期（无实质预期差）、无新信息增量、或已经走完极端趋势后缺乏新催化剂的二次旧闻。\n"
+        f"4. 4h 趋势护栏与双轨防追高（黄金 ATR 标定）：\n"
         f"   - 极端 4h 趋势硬禁逆势：若 `pre_240m_usd <= -{htf_hard}` 严禁逆势 BUY；若 `pre_240m_usd >= +{htf_hard}` 严禁逆势 SELL。\n"
-        f"   - 中等 4h 逆势（`{htf_mod} <= |pre_240m_usd| < {htf_hard}`）：仅当遇到强一级意外且 1h 动量未反方向加速（`|pre_60m_usd| < {htf_1h}`）才允许逆势顺催化出手。\n"
-        f"   - 防追高纪律：若事件到达时价格已朝计划方向急走 `>= ${chase_p}`（5m），且 1m 未出现明显反抽（`>= $2.5`），严禁市价追单，输出 HOLD。\n"
-        f"4. 出场框架（T2_mid_swing 黄金版）：硬止损 `${t2.sl_usd}`、目标止盈 `${t2.tp_usd}`（2:1 R:R）、"
+        f"   - 中等 4h 逆势（`{htf_mod} <= |pre_240m_usd| < {htf_hard}`）：仅当遇到明确一级意外且 1h 未反向加速（`|pre_60m_usd| < {htf_1h}`）才允许逆势顺催化出手。\n"
+        f"   - 5m 急走与 Watchline 分流：若遇到明确的一级美国硬数据意外或重大地缘突发，即使 `|pre_5m_usd| >= ${chase_p}`，"
+        f"也请直接给出真实因果方向 BUY/SELL（不要只因 5m 已急走就改报 HOLD）——下游风控引擎会在纯市价轨自动拦截追高，并在 Watchline 轨自动转为 45 分钟回踩限价挂单。\n"
+        f"5. 出场框架（T2_mid_swing 黄金版）：硬止损 `${t2.sl_usd}`、目标止盈 `${t2.tp_usd}`（2:1 R:R）、"
         f"移动锁盈 `+${t2.trail_act_usd}` 激活回撤 `${t2.trail_dist_usd}`、最长持仓 `4h`。"
     )
 
@@ -858,6 +955,22 @@ def build_xauusd_lab_bundle(
         )
         sim_short = simulate_xauusd_exit_templates(
             bars_m1, t_ev, "short", h1_atr_usd=h1_atr, m1_ts=m1_ts
+        )
+        wl_long = simulate_xauusd_watchline_entry(
+            bars_m1,
+            t_ev,
+            "long",
+            pre_5m_usd=drifts["pre_5m_usd"],
+            h1_atr_usd=h1_atr,
+            m1_ts=m1_ts,
+        )
+        wl_short = simulate_xauusd_watchline_entry(
+            bars_m1,
+            t_ev,
+            "short",
+            pre_5m_usd=drifts["pre_5m_usd"],
+            h1_atr_usd=h1_atr,
+            m1_ts=m1_ts,
         )
 
         matched_tier: int | None = None
@@ -975,6 +1088,10 @@ def build_xauusd_lab_bundle(
                 "t2_sim": {
                     "long": t2_long,
                     "short": t2_short,
+                },
+                "t2_watchline_sim": {
+                    "long": wl_long,
+                    "short": wl_short,
                 },
                 "templates_summary": best_by_tmpl,
             }
@@ -1105,11 +1222,28 @@ def build_xauusd_lab_bundle(
     return payload
 
 
+def _summarize_bucket(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    ent = [r for r in rows if r.get("regime") == "active_entry"]
+    wins = sum(1 for r in ent if float(r.get("r_net") or 0.0) > 0.0)
+    wl_ent = sum(1 for r in ent if r.get("entry_channel") == "watchline_45m")
+    gate = evaluate_anti_turtle_gate(rows, min_capture_rate=0.40)
+    return {
+        "clusters": len(rows),
+        "entries": len(ent),
+        "watchline_entries": wl_ent,
+        "win_rate_pct": round(wins / len(ent) * 100.0, 1) if ent else None,
+        "realized_r": round(sum(float(r.get("r_net") or 0.0) for r in ent), 3),
+        "net_r_score": round(sum(float(r["score"]) for r in rows), 3),
+        "capture_rate": gate["capture_rate"],
+    }
+
+
 def score_xauusd_arena_decisions(
     *,
     decisions: list[dict[str, Any]],
+    oos_split_ts: int | None = None,
 ) -> dict[str, Any]:
-    """Score XAUUSD Arena decisions using EventLens Net-R, 15m/article/30m wave dedup & anti-turtle gate."""
+    """Score XAUUSD Arena decisions with session, catalyst-group, and period sub-leaderboards."""
     records: list[dict[str, Any]] = []
     api_errors = 0
     for d in decisions:
@@ -1137,20 +1271,37 @@ def score_xauusd_arena_decisions(
                 norm_side = "short"
 
         t2_sim = d.get("t2_sim") or {}
+        long_eval = t2_sim.get("long")
+        short_eval = t2_sim.get("short")
+        eval_override = d.get("entry_eval_override")
+        if isinstance(eval_override, dict) and norm_action in ("BUY", "SELL"):
+            if norm_side == "long":
+                long_eval = eval_override
+            elif norm_side == "short":
+                short_eval = eval_override
+
         sc = score_decision_net_r(
             action=norm_action,
             side=norm_side,
-            long_eval=t2_sim.get("long"),
-            short_eval=t2_sim.get("short"),
+            long_eval=long_eval,
+            short_eval=short_eval,
             has_qualified_setup=bool(d.get("qualified_setup")),
             setup_tier=d.get("qualified_tier"),
         )
+        t_ev = int(d["t"])
+        period = (
+            ("post_thanksgiving" if t_ev >= oos_split_ts else "first_half_us_data")
+            if oos_split_ts is not None
+            else "full_window"
+        )
         records.append(
             {
-                "t": int(d["t"]),
+                "t": t_ev,
                 "event_id": str(d["event_uid"]),
                 "session": str(d.get("session") or "unknown"),
                 "category": str(d.get("category") or "unknown"),
+                "period": period,
+                "entry_channel": str(d.get("entry_channel") or "market"),
                 "score": sc["score"],
                 "r_net": sc["r_net"],
                 "mae_penalty": sc["mae_penalty"],
@@ -1170,24 +1321,27 @@ def score_xauusd_arena_decisions(
     gate = evaluate_anti_turtle_gate(deduped, min_capture_rate=0.40)
     primaries = [r for r in deduped if r.get("cluster_primary") and r.get("score") is not None]
     entries = [r for r in primaries if r.get("regime") == "active_entry"]
+    wl_entries = sum(1 for r in entries if r.get("entry_channel") == "watchline_45m")
     wins = sum(1 for r in entries if float(r.get("r_net") or 0.0) > 0.0)
     total_score = round(sum(float(r["score"]) for r in primaries), 3)
     realized_r = round(sum(float(r.get("r_net") or 0.0) for r in entries), 3)
 
-    by_session: dict[str, dict[str, Any]] = {}
-    for sess in XAUUSD_SESSIONS:
-        s_rows = [r for r in primaries if r.get("session") == sess]
-        s_ent = [r for r in s_rows if r.get("regime") == "active_entry"]
-        s_wins = sum(1 for r in s_ent if float(r.get("r_net") or 0.0) > 0.0)
-        s_gate = evaluate_anti_turtle_gate(s_rows, min_capture_rate=0.40)
-        by_session[sess] = {
-            "clusters": len(s_rows),
-            "entries": len(s_ent),
-            "win_rate_pct": round(s_wins / len(s_ent) * 100.0, 1) if s_ent else None,
-            "realized_r": round(sum(float(r.get("r_net") or 0.0) for r in s_ent), 3),
-            "net_r_score": round(sum(float(r["score"]) for r in s_rows), 3),
-            "capture_rate": s_gate["capture_rate"],
-        }
+    by_session: dict[str, dict[str, Any]] = {
+        sess: _summarize_bucket([r for r in primaries if r.get("session") == sess])
+        for sess in XAUUSD_SESSIONS
+    }
+    by_catalyst_group: dict[str, dict[str, Any]] = {
+        grp: _summarize_bucket([r for r in primaries if r.get("category") == grp])
+        for grp in XAUUSD_CATALYST_GROUPS
+    }
+    period_keys = (
+        ("first_half_us_data", "post_thanksgiving")
+        if oos_split_ts is not None
+        else ("full_window",)
+    )
+    by_period: dict[str, dict[str, Any]] = {
+        pk: _summarize_bucket([r for r in primaries if r.get("period") == pk]) for pk in period_keys
+    }
 
     ok_calls = len(decisions) - api_errors
     return {
@@ -1196,11 +1350,167 @@ def score_xauusd_arena_decisions(
         "api_errors": api_errors,
         "scored_clusters": len(primaries),
         "entries": len(entries),
+        "watchline_entries": wl_entries,
         "win_rate_pct": round(wins / len(entries) * 100.0, 1) if entries else None,
         "realized_r": realized_r,
         "total_score": total_score,
         "mean_score": round(total_score / len(primaries), 3) if primaries else 0.0,
         "anti_turtle": gate,
         "by_session": by_session,
+        "by_catalyst_group": by_catalyst_group,
+        "by_period": by_period,
         "records": deduped,
+    }
+
+
+def evaluate_xauusd_dual_track(
+    *,
+    raw_decisions: list[dict[str, Any]],
+    oos_split_ts: int | None = None,
+) -> dict[str, Any]:
+    """Evaluate raw LLM decisions on both Track 1 (Market-Only) and Track 2 (Market + 45m Watchline)."""
+    market_decs: list[dict[str, Any]] = []
+    watchline_decs: list[dict[str, Any]] = []
+    decision_rows: list[dict[str, Any]] = []
+    wl_triggered = 0
+    wl_filled = 0
+    wl_expired = 0
+
+    for item in raw_decisions:
+        raw_act = str(item.get("raw_action") or item.get("action") or "HOLD").strip().upper()
+        if raw_act == "LONG":
+            raw_act = "BUY"
+        elif raw_act == "SHORT":
+            raw_act = "SELL"
+        elif raw_act not in ("BUY", "SELL", "API_ERROR"):
+            raw_act = "HOLD"
+
+        mkt_act, mkt_side, mkt_note = "HOLD", None, "hold"
+        wl_act, wl_side, wl_note, wl_chan = "HOLD", None, "hold", "none"
+        wl_override: dict[str, Any] | None = None
+        wl_limit_px: float | None = None
+        wl_wait_min: int | None = None
+
+        if raw_act == "API_ERROR":
+            mkt_act, mkt_note = "API_ERROR", str(item.get("error") or "api_error")
+            wl_act, wl_note = "API_ERROR", mkt_note
+        elif raw_act in ("BUY", "SELL"):
+            cand_side = "long" if raw_act == "BUY" else "short"
+            ok_risk, rsn_risk = check_xauusd_v5_risk_pass(
+                side=cand_side,
+                c1m_usd=item.get("pre_1m_usd"),
+                c5m_usd=item.get("pre_5m_usd"),
+                c240m_usd=item.get("pre_240m_usd"),
+                current_mid=item.get("anchor_mid"),
+                high_15m=item.get("h15m"),
+                low_15m=item.get("l15m"),
+            )
+            if ok_risk:
+                mkt_act, mkt_side, mkt_note = raw_act, cand_side, "approved"
+                wl_act, wl_side, wl_note, wl_chan = raw_act, cand_side, "approved", "market"
+            elif rsn_risk == "chase_5m_move_exceeds_limit":
+                mkt_act, mkt_side, mkt_note = "HOLD", None, f"risk_rejected:{rsn_risk}"
+                wl_triggered += 1
+                wl_sim = (item.get("t2_watchline_sim") or {}).get(cand_side) or {}
+                wl_limit_px = (
+                    float(wl_sim["limit_px"]) if wl_sim.get("limit_px") is not None else None
+                )
+                wl_wait_min = (
+                    int(wl_sim["wait_min"]) if wl_sim.get("wait_min") is not None else None
+                )
+                if wl_sim.get("filled") and wl_sim.get("available"):
+                    wl_filled += 1
+                    wl_act, wl_side = raw_act, cand_side
+                    wl_note, wl_chan = "watchline_45m_filled", "watchline_45m"
+                    wl_override = wl_sim
+                else:
+                    wl_expired += 1
+                    wl_act, wl_side = "HOLD", None
+                    wl_note, wl_chan = str(wl_sim.get("reason") or "watchline_expired_45m"), "none"
+            else:
+                mkt_act, mkt_side, mkt_note = "HOLD", None, f"risk_rejected:{rsn_risk}"
+                wl_act, wl_side, wl_note, wl_chan = (
+                    "HOLD",
+                    None,
+                    f"risk_rejected:{rsn_risk}",
+                    "none",
+                )
+
+        market_decs.append(
+            {
+                **item,
+                "action": mkt_act,
+                "side": mkt_side,
+                "risk_note": mkt_note,
+                "entry_channel": "market" if mkt_act in ("BUY", "SELL") else "none",
+            }
+        )
+        watchline_decs.append(
+            {
+                **item,
+                "action": wl_act,
+                "side": wl_side,
+                "risk_note": wl_note,
+                "entry_channel": wl_chan,
+                "entry_eval_override": wl_override,
+            }
+        )
+
+        t2_mkt = ((item.get("t2_sim") or {}).get(mkt_side) or {}) if mkt_side else {}
+        t2_wl = (
+            wl_override
+            if wl_override is not None
+            else (((item.get("t2_sim") or {}).get(wl_side) or {}) if wl_side else {})
+        )
+        t_ev = int(item["t"])
+        period = (
+            ("post_thanksgiving" if t_ev >= oos_split_ts else "first_half_us_data")
+            if oos_split_ts is not None
+            else "full_window"
+        )
+        decision_rows.append(
+            {
+                "iso": str(item.get("iso") or ""),
+                "session": str(item.get("session") or ""),
+                "category": str(item.get("category") or ""),
+                "period": period,
+                "provider": str(item.get("provider") or ""),
+                "title": str(item.get("title") or ""),
+                "qualified_setup": bool(item.get("qualified_setup")),
+                "pre_5m_usd": item.get("pre_5m_usd"),
+                "pre_60m_usd": item.get("pre_60m_usd"),
+                "pre_240m_usd": item.get("pre_240m_usd"),
+                "post_15m_usd": item.get("post_15m_usd"),
+                "post_60m_usd": item.get("post_60m_usd"),
+                "raw_action": raw_act,
+                "confidence": item.get("confidence"),
+                "market_action": mkt_act,
+                "market_risk_note": mkt_note,
+                "market_r_net": t2_mkt.get("r_net"),
+                "market_net_usd": t2_mkt.get("net_usd"),
+                "market_exit_reason": t2_mkt.get("exit_reason"),
+                "watchline_action": wl_act,
+                "watchline_channel": wl_chan,
+                "watchline_risk_note": wl_note,
+                "watchline_limit_px": wl_limit_px,
+                "watchline_wait_min": wl_wait_min,
+                "watchline_r_net": t2_wl.get("r_net"),
+                "watchline_net_usd": t2_wl.get("net_usd"),
+                "watchline_exit_reason": t2_wl.get("exit_reason"),
+                "latency_ms": item.get("latency_ms"),
+                "rationale": str(item.get("rationale") or ""),
+            }
+        )
+
+    mkt_scored = score_xauusd_arena_decisions(decisions=market_decs, oos_split_ts=oos_split_ts)
+    wl_scored = score_xauusd_arena_decisions(decisions=watchline_decs, oos_split_ts=oos_split_ts)
+    wl_scored["watchline_stats"] = {
+        "triggered_by_chase_5m": wl_triggered,
+        "filled_within_45m": wl_filled,
+        "expired_45m": wl_expired,
+    }
+    return {
+        "market_only": mkt_scored,
+        "market_plus_watchline": wl_scored,
+        "decision_rows": decision_rows,
     }
