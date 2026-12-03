@@ -278,7 +278,11 @@ def test_xauusd_notebook_structure_privacy_and_json_parser() -> None:
     assert nb["nbformat"] == 4
     code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
     assert len(code_cells) == 6
-    assert "xauusd-stage-a-v1.3" in "".join(code_cells[0]["source"])
+    cell1_src = "".join(code_cells[0]["source"])
+    assert "xauusd-stage-a-v1.4" in cell1_src
+    # Guard against dotted find_spec("eventlens.xauusd_lab") crashing on fresh Colab runtimes
+    assert "def _has_module(" in cell1_src
+    assert 'find_spec("eventlens.xauusd_lab")' not in cell1_src
     assert "import httpx" in "".join(code_cells[-1]["source"])
 
     # Extract and test Section 6's _parse_json_reply directly without Colab/matplotlib deps
