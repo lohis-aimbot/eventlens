@@ -49,7 +49,7 @@ def _synthetic_macro_window_bars(
 
 
 def test_numeric_surprise_rule_handles_hawkish_dovish_and_conflicting() -> None:
-    assert XAUUSD_1YR_BUILD == "xauusd-1yr-v1.0"
+    assert XAUUSD_1YR_BUILD == "xauusd-1yr-v1.1"
     assert len(build_sl_tier_specs()) == 5
     assert "XAU/USD" in build_xauusd_1yr_system_prompt()
 
@@ -112,7 +112,16 @@ def test_build_1yr_bundle_and_three_way_survival() -> None:
     assert bundle["window"]["total_macro_events"] == 2
     assert bundle["window"]["bull_h1_events"] == 1
     assert bundle["window"]["correction_h2_events"] == 1
-    assert len(bundle["baseline_a_matrix"]) == 10  # 2 delays x 5 SL tiers
+    assert len(bundle["baseline_a_matrix"]) == 15  # 3 delays (d1m/d2m/d3m) x 5 SL tiers
+
+    # Regression guard for 1-minute bar-open causal alignment:
+    # pre_5m_usd must NOT leak the release-bar move (-0.65 / +0.65), while react_1m_usd captures it!
+    ev_cpi, ev_nfp = bundle["events"]
+    assert abs(ev_cpi["pre_5m_usd"]) <= 0.1
+    assert ev_cpi["react_1m_usd"] == pytest.approx(-0.65, abs=0.05)
+    assert ev_cpi["pullback_m2_usd"] == pytest.approx(-0.65, abs=0.05)
+    assert abs(ev_nfp["pre_5m_usd"]) <= 0.1
+    assert ev_nfp["react_1m_usd"] == pytest.approx(0.65, abs=0.05)
 
     gem_raw = [
         {"raw_action": "SELL", "confidence": 0.85, "rationale": "Hot core CPI"},
@@ -121,13 +130,17 @@ def test_build_1yr_bundle_and_three_way_survival() -> None:
     pk = evaluate_xauusd_1yr_three_way(
         events=bundle["events"], gemini_raw_decisions=gem_raw, initial_equity_usd=162.82
     )
-    best_sniper = pk["best_d1m_by_track"]["TrackC_Gemini4_Sniper_162"]["summary"]
-    assert best_sniper["trades"] == 2
+    # Track B trades both CPI & NFP; Track C excludes structurally mean-reverting NFP!
+    best_std = pk["best_primary_by_track"]["TrackB_Gemini4_Standard"]["summary"]
+    best_sniper = pk["best_primary_by_track"]["TrackC_Gemini4_Sniper_162"]["summary"]
+    assert best_std["trades"] == 2
+    assert best_std["win_rate_pct"] == 100.0
+    assert best_std["bull_h1_pnl_usd"] > 0.0
+    assert best_std["corr_h2_pnl_usd"] > 0.0
+    assert best_sniper["trades"] == 1
     assert best_sniper["win_rate_pct"] == 100.0
     assert best_sniper["final_equity_usd"] > 162.82
     assert best_sniper["survived_100_floor"] is True
-    assert best_sniper["bull_h1_pnl_usd"] > 0.0
-    assert best_sniper["corr_h2_pnl_usd"] > 0.0
     assert best_sniper["return_pct"] == pytest.approx(
         round(best_sniper["net_pnl_usd"] / 162.82 * 100.0, 1)
     )
@@ -142,7 +155,8 @@ def test_1yr_colab_notebook_structure_and_privacy() -> None:
     code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
     assert len(code_cells) == 4
     cell1 = "".join(code_cells[0]["source"])
-    assert "xauusd-1yr-stage-a-v1.0" in cell1
+    assert "xauusd-1yr-stage-a-v1.1" in cell1
     assert "def _has_module(" in cell1
     assert 'find_spec("eventlens.xauusd_1yr_lab")' not in cell1
+    assert "pullback_m2_usd" in "".join(code_cells[-1]["source"])
     assert "xauusd_1yr_arena_summary.json" in "".join(code_cells[-1]["source"])
