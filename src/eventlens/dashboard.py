@@ -518,6 +518,10 @@ def _collect_decisions_and_funnel(
                 except ValueError:
                     ctx = None
 
+            if ctx is not None and ctx.review_context is not None:
+                ts_str = ctx.review_context.triggered_at.isoformat()
+                t_day = _trading_day_str(ts_str)
+
             if decision is not None:
                 funnel["evaluated_events"] += 1
                 _day_bucket(t_day)["events_evaluated"] += 1
@@ -628,6 +632,22 @@ def _collect_decisions_and_funnel(
             headline, review_meta = (
                 _extract_headline_and_meta(raw_text) if raw_text else (str(row["event_id"]), None)
             )
+            eff_decision_lag_ms = row["receipt_to_decision_ms"]
+            if (
+                ctx is not None
+                and ctx.review_context is not None
+                and decision is not None
+            ):
+                eff_decision_lag_ms = max(
+                    0,
+                    int(
+                        (
+                            decision.completed_at - ctx.review_context.triggered_at
+                        ).total_seconds()
+                        * 1000
+                    ),
+                )
+
             decisions_out.append(
                 {
                     "decision_id": row_dec_id,
@@ -658,7 +678,7 @@ def _collect_decisions_and_funnel(
                     "reasoning_tokens": decision.reasoning_tokens if decision is not None else 0,
                     "input_tokens": int(row["input_tokens"] or 0),
                     "output_tokens": int(row["output_tokens"] or 0),
-                    "receipt_to_decision_ms": row["receipt_to_decision_ms"],
+                    "receipt_to_decision_ms": eff_decision_lag_ms,
                     "market_state_card": (
                         decision.market_state_card.model_dump(mode="json")
                         if decision is not None and decision.market_state_card is not None
@@ -738,6 +758,7 @@ def _collect_decisions_and_funnel(
                 }
             )
 
+    decisions_out.sort(key=lambda d: str(d.get("timestamp") or ""), reverse=True)
     if latest_card is None and mem_conn is not None and _table_exists(mem_conn, "thesis_revisions"):
         row = mem_conn.execute(
             "SELECT payload FROM thesis_revisions WHERE thesis_id='market-state-watch' ORDER BY revision DESC LIMIT 1"

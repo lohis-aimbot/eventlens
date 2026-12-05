@@ -1257,3 +1257,309 @@ def test_evolution_dashboard_summary_exports_param_diffs_and_arena_runs(tmp_path
     html = Path("docs/dashboard/index.html").read_text(encoding="utf-8")
     assert 'id="evoArenaCompare"' in html
     assert "擂台 PK 与版本演进对比" in html
+
+
+def test_continuous_rotating_bridge_watchline_trigger_latency_and_dedup_retry(
+    tmp_path: Path,
+) -> None:
+    """12h rotating continuous bridge never freezes watchlines in last 4h; failed review releases dedup_key; timestamp/lag use triggered_at."""
+    from eventlens.quotes import BridgeQuote, BridgeStart, build_market_snapshot
+    from eventlens.runtime import ReviewPolicy, ShadowRunner
+
+    t_start = datetime(2026, 12, 4, 2, 38, 42, tzinfo=UTC)  # 12h session started at 02:38:42Z
+    clock_now = datetime(2026, 12, 4, 13, 40, 7, tzinfo=UTC)  # Only ~58m left (< 4h max_holding_seconds!)
+
+    bridge_dir = tmp_path / "bridge"
+    bridge_dir.mkdir()
+    q_db = tmp_path / "quotes.sqlite"
+    shd_db = tmp_path / "shadow.sqlite"
+    mem_db = tmp_path / "memory.sqlite"
+
+    qstore = QuoteStore(q_db, clock=lambda: clock_now)
+    sess_id = "11111111-2222-3333-4444-555555555555"
+    qstore.start(
+        BridgeStart(
+            version=1,
+            kind="start",
+            session_id=sess_id,
+            account_mode="demo",
+            running_mode="realtime",
+            symbol="EURUSD",
+            started_at=t_start,
+            sample_interval_ms=200,
+            duration_seconds=43200,  # 12h rotation
+            digits=5,
+            pip_size=Decimal("0.0001"),
+            commission=Decimal("3"),
+            commission_type="UsdPerOneLot",
+        ),
+        t_start,
+        basis="live_poll",
+    )
+
+    def _emit_quote(ts: datetime, mid_str: str) -> None:
+        mid = Decimal(mid_str)
+        qstore.record(
+            BridgeQuote(
+                version=1,
+                kind="quote",
+                session_id=sess_id,
+                sequence=int((ts - t_start).total_seconds() * 5) + 1,
+                symbol="EURUSD",
+                source_at=ts,
+                bridge_at=ts,
+                bid=mid - Decimal("0.00005"),
+                ask=mid + Decimal("0.00005"),
+            ),
+            ts,
+            '{"kind":"quote"}',
+        )
+
+    _emit_quote(clock_now - timedelta(minutes=16), "1.08480")
+    _emit_quote(clock_now - timedelta(minutes=6), "1.08490")
+    _emit_quote(clock_now, "1.08537")
+
+    class _ScriptedClient:
+        provider = "gemini"
+        model = "gemini-4-hydrogen"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_json(self, *, system: str, user: str) -> ModelResponse:
+            del system, user
+            self.calls += 1
+            if self.calls == 1:
+                return ModelResponse(
+                    content=json.dumps(
+                        {
+                            "portfolio_action": "HOLD",
+                            "target_direction": "flat",
+                            "target_weight": "0",
+                            "strategy_hypothesis": "fundamental_breakout",
+                            "market_bias": "bullish_eur",
+                            "market_state_note": "NFP miss, wait pullback 1.08500",
+                            "watch_condition": "EUR/USD <= 1.08500",
+                            "rationale": "Hold and wait pullback to 1.08500.",
+                        }
+                    ),
+                    model_id="gemini-4-hydrogen",
+                    input_tokens=100,
+                    output_tokens=50,
+                )
+            if self.calls == 2:
+                raise RuntimeError("transient_network_timeout")
+            return ModelResponse(
+                content=json.dumps(
+                    {
+                        "portfolio_action": "SET_TARGET",
+                        "target_direction": "long",
+                        "target_weight": "0.10",
+                        "strategy_hypothesis": "fundamental_breakout",
+                        "market_bias": "bullish_eur",
+                        "market_state_note": "Pullback triggered, go long",
+                        "watch_condition": None,
+                        "rationale": "Triggered <= 1.08500 cleanly.",
+                    }
+                ),
+                model_id="gemini-4-hydrogen",
+                input_tokens=120,
+                output_tokens=60,
+            )
+
+    risk_pol = RiskPolicy.pepperstone_razor_200(max_quote_age_ms=8000)
+    exit_pol = ProtectiveExitPolicy.pepperstone_razor_200(max_quote_age_ms=8000)
+    state_store = SQLiteRuntimeStore(shd_db)
+    ledger = SQLiteShadowLedger(
+        shd_db,
+        initial_cash_usd=Decimal("163.82"),
+        exit_policy=exit_pol,
+        clock=lambda: clock_now,
+    )
+    mem = SQLiteThesisMemory(mem_db, clock=lambda: clock_now, allow_targets=True)
+    agent = SinglePassTradingAgent(
+        client=_ScriptedClient(),
+        clock=lambda: clock_now,
+        max_position_weight=Decimal("0.20"),
+    )
+    rt = IntradayEventRuntime(
+        memory=mem,
+        portfolio_state=ledger,
+        market_provider=lambda as_of: build_market_snapshot(qstore, as_of, basis="live_poll"),
+        agent=agent,
+        risk_engine=DeterministicHardRiskEngine(policy=risk_pol, clock=lambda: clock_now),
+        shadow_executor=ledger,
+        state_store=state_store,
+        clock=lambda: clock_now,
+    )
+    runner = ShadowRunner(
+        runtime=rt,
+        ledger=ledger,
+        quote_store=qstore,
+        quote_bridge_dir=bridge_dir,  # multi-session 12h rotating bridge!
+        strict_window_coverage=True,
+        review_policy=ReviewPolicy(
+            enabled=True,
+            cooldown_seconds=10.0,
+            max_reviews_per_thesis=5,
+            max_total_review_calls=10,
+        ),
+        clock=lambda: clock_now,
+    )
+    try:
+        # Continuous mode (_run_duration_seconds is None) must NOT block at 13:40Z even with <1h left in 12h file
+        assert runner._active_stop_reason(clock_now) is None
+
+        ev_nfp = Event(
+            event_id="investinglive:news:nfp:471ba8:r4",
+            source="investinglive_news",
+            source_type="news",
+            source_reference="https://investinglive.com/nfp",
+            source_timestamp=clock_now,
+            received_timestamp=clock_now,
+            raw_text="[INVESTINGLIVE] US November non-farm payrolls -6K vs +90K expected",
+        )
+        res0 = asyncio.run(rt.run_cycle(ev_nfp))
+        assert res0.status == "no_target"
+
+        # 13:42:10Z (only 2m03s later, still inside the last hour of the 12h bridge file!): price dips to 1.08460
+        clock_now = datetime(2026, 12, 4, 13, 42, 10, tzinfo=UTC)
+        _emit_quote(clock_now, "1.08460")
+        res_fail = asyncio.run(runner.step_reviews())
+        assert len(res_fail) == 1
+        assert res_fail[0].status == "reasoning_failed"
+        # Failed review MUST release dedup_key so watchline is not permanently burned!
+        assert not state_store.has_review_dedup_key(
+            "market-state-watch-card:r1:price:EUR/USD <= 1.08500"
+        )
+
+        # After 10s cooldown (13:42:25Z), watchline retries cleanly without IntegrityError and opens LONG!
+        clock_now = datetime(2026, 12, 4, 13, 42, 25, tzinfo=UTC)
+        _emit_quote(clock_now, "1.08455")
+        res_ok = asyncio.run(runner.step_reviews())
+        assert len(res_ok) == 1
+        assert res_ok[0].status in ("shadow_recorded", "completed")
+
+        out_snap = tmp_path / "snapshot.json"
+        export_dashboard_snapshot(
+            output_path=out_snap,
+            shadow_db=shd_db,
+            memory_db=mem_db,
+            quotes_db=q_db,
+        )
+        snap = json.loads(out_snap.read_text(encoding="utf-8"))
+        ok_dec = next(
+            d for d in snap["decisions"] if d["event_id"] == res_ok[0].event_id
+        )
+        assert ok_dec["timestamp"].startswith("2026-12-04T13:42:25")
+        assert ok_dec["receipt_to_decision_ms"] == 0
+    finally:
+        qstore.close()
+        ledger.close()
+        state_store.close()
+
+
+def test_pre_nfp_preview_ignored_and_watchline_review_fulfillment_not_penalized_as_misses(
+    tmp_path: Path,
+) -> None:
+    """13:13Z pre-NFP preview is not blamed for 13:30Z NFP, and origin_event_id review entry exempts originating HOLD."""
+    base_time = datetime(2026, 12, 4, 13, 0, tzinfo=UTC)
+    evo_db = tmp_path / "evolution.sqlite"
+    active_json = tmp_path / "active_strategy.json"
+    shd_db = tmp_path / "shadow-ledger.sqlite"
+
+    # Build quotes: flat 1.0803 until 13:30Z (min=90 from 12:00Z start), then +35p NFP rally!
+    q_db = _make_quotes_db_with_move(
+        tmp_path / "live-quotes.sqlite",
+        start=base_time - timedelta(hours=1),
+        bars_count=420,
+        move_start_min=90,  # 13:30Z!
+        move_pips_total=35.0,
+    )
+
+    store = SQLiteEvolutionStore(evo_db)
+    store.ensure_baseline(base_time)
+    cand = StrategyProfile(
+        version_id="cand-1",
+        parent_version_id="v5.0",
+        created_at=base_time + timedelta(minutes=1),
+        status="promoted",
+        summary_zh="v5.1 live profile",
+        max_same_direction_chase_5m_pips=Decimal("4.8"),
+    )
+    v51 = store.promote_candidate(
+        cand,
+        now=base_time + timedelta(minutes=1),
+        incumbent_score=-2.0,
+        candidate_score=1.0,
+        capture_rate=0.5,
+    )
+    save_active_strategy_atomic(active_json, v51)
+    store.close()
+
+    # 1) 13:13Z pre-NFP preview article -> IGNORE_EVENT (17m BEFORE 13:30Z NFP!)
+    _seed_runtime_event(
+        shd_db,
+        event_id="investinglive:news:locked-and-loaded-nfp-preview:5025b3:r1",
+        ts=base_time + timedelta(minutes=13),
+        headline="Locked and loaded for the November edition of non-farm payrolls",
+        action="IGNORE_EVENT",
+        direction="flat",
+    )
+    # 2) 13:31Z actual NFP release :r1 -> HOLD (armed watchline)
+    _seed_runtime_event(
+        shd_db,
+        event_id="investinglive:news:us-november-nfp:471ba8:r1",
+        ts=base_time + timedelta(minutes=31),
+        headline="US November non-farm payrolls -6K vs +90K expected",
+        action="HOLD",
+        direction="flat",
+    )
+    # 3) 14:25Z (54m later, > 1800s wave_dedup_window!) internal_review linked via origin_event_id -> SET_TARGET LONG
+    _seed_runtime_event(
+        shd_db,
+        event_id="internal_review:fce83d42-watchline",
+        ts=base_time + timedelta(minutes=85),
+        headline="[INTERNAL STATEFUL REVIEW] origin_event_id=investinglive:news:us-november-nfp:471ba8:r1\nUS November non-farm payrolls",
+        action="SET_TARGET",
+        direction="long",
+    )
+
+    res = asyncio.run(
+        run_evolution_tick(
+            evolution_db=evo_db,
+            active_strategy_path=active_json,
+            shadow_db=shd_db,
+            quotes_db=q_db,
+            maturity_seconds=14400,
+            clock=lambda: base_time + timedelta(hours=6),
+        )
+    )
+    # Must NOT roll back v5.1!
+    assert res["active_version_after"] == "v5.1"
+    assert res["outcome"] != "rolled_back"
+
+    store = SQLiteEvolutionStore(evo_db)
+    try:
+        scored = {
+            str(r["event_id"]): dict(r)
+            for r in store.db.execute("SELECT * FROM scored_events").fetchall()
+        }
+        assert (
+            scored["investinglive:news:locked-and-loaded-nfp-preview:5025b3:r1"]["reward_regime"]
+            == "neutral_flat"
+        )
+        assert (
+            scored["investinglive:news:locked-and-loaded-nfp-preview:5025b3:r1"]["reward_score"]
+            == 0.0
+        )
+        assert (
+            scored["investinglive:news:us-november-nfp:471ba8:r1"]["reward_regime"]
+            == "watchline_fulfilled_by_review"
+        )
+        assert scored["investinglive:news:us-november-nfp:471ba8:r1"]["reward_score"] == 0.0
+        assert (
+            scored["internal_review:fce83d42-watchline"]["reward_regime"] == "active_entry"
+        )
+    finally:
+        store.close()

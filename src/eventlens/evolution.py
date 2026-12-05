@@ -47,6 +47,7 @@ from .research_lab import (
     _price_at_timestamp,
     aggregate_quote_bars,
     apply_event_cluster_dedup,
+    article_base_id,
     compute_natural_drifts,
     detect_optimal_entries,
     evaluate_anti_turtle_gate,
@@ -895,6 +896,28 @@ def _parse_event_metrics(
     return ev_id, dt, src, headline, eff_dir, eff_action, prompt_version
 
 
+_ORIGIN_EVENT_ID_RE = re.compile(r"origin_event_id=([^\s;]+)")
+
+
+def _extract_origin_event_id(context_json_raw: Any) -> str | None:
+    if not context_json_raw:
+        return None
+    try:
+        parsed = json.loads(str(context_json_raw))
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    rev_ctx = parsed.get("review_context")
+    if isinstance(rev_ctx, dict):
+        orig = str(rev_ctx.get("origin_event_id") or "").strip()
+        if orig:
+            return orig
+    raw_txt = str((parsed.get("event") or {}).get("raw_text") or "")
+    m = _ORIGIN_EVENT_ID_RE.search(raw_txt)
+    return m.group(1).strip() if m else None
+
+
 def _cluster_record_from_row(
     row: dict[str, Any],
     *,
@@ -922,6 +945,7 @@ def _cluster_record_from_row(
     return {
         "t": int(row["event_ts"]),
         "event_id": row["event_id"],
+        "origin_event_id": _extract_origin_event_id(row.get("context_json")),
         "score": row["reward_score"],
         "r_net": row["actual_r_net"],
         "mae_penalty": row["mae_penalty"],
@@ -1540,6 +1564,17 @@ async def run_evolution_tick(
             _load_bars_and_markers()
 
         if has_unsettled_matured and bars_m1:
+            news_arrivals: list[tuple[int, str | None]] = []
+            for nr in raw_rows:
+                if _is_operator_halt(nr):
+                    continue
+                n_id, n_dt, _, _, _, _, _ = _parse_event_metrics(nr)
+                if n_dt is None or n_id.startswith("internal_review:"):
+                    continue
+                news_arrivals.append((int(n_dt.timestamp()), article_base_id(n_id)))
+            news_arrivals.sort(key=lambda x: x[0])
+            news_arrival_ts = [x[0] for x in news_arrivals]
+
             # First retain existing settled events not overridden
             seen_events: set[str] = set()
             for r in raw_rows:
@@ -1581,12 +1616,26 @@ async def run_evolution_tick(
 
                 matched_tier: int | None = None
                 if marker_ts:
-                    pos = bisect_left(marker_ts, ev_ts - 300)
-                    while pos < len(marker_ts) and marker_ts[pos] <= ev_ts + 1200:
+                    pos = bisect_left(marker_ts, ev_ts - 120)
+                    while pos < len(marker_ts) and marker_ts[pos] <= ev_ts + 300:
                         mt = int(algo_markers[pos].get("tier") or 1)
                         matched_tier = mt if matched_tier is None else max(matched_tier, mt)
                         pos += 1
                 drifts = compute_natural_drifts(bars_m1, m1_ts, ev_ts)
+
+                cur_base = article_base_id(ev_id)
+                superseded_by_later_catalyst = False
+                if (
+                    eff_action in ("IGNORE_EVENT", "HOLD")
+                    and abs(float(drifts.get("post_5m_pips") or 0.0)) < 4.0
+                    and news_arrival_ts
+                ):
+                    npos = bisect_left(news_arrival_ts, ev_ts + 120)
+                    while npos < len(news_arrivals) and news_arrivals[npos][0] <= ev_ts + 1500:
+                        if news_arrivals[npos][1] != cur_base:
+                            superseded_by_later_catalyst = True
+                            break
+                        npos += 1
 
                 sim_long = simulate_single_exit_policy(
                     bars_m1,
@@ -1626,14 +1675,17 @@ async def run_evolution_tick(
                     max_hold_min=max(30, prof_at_ev.max_holding_seconds // 60),
                     m1_ts=m1_ts,
                 )
-                qual_ok, qual_tier = is_tradable_qualified_setup(
-                    sess,
-                    sim_long,
-                    sim_short,
-                    matched_tier=matched_tier,
-                    immediate_move_60m_pips=drifts["post_60m_pips"],
-                    immediate_move_15m_pips=drifts["post_15m_pips"],
-                )
+                if superseded_by_later_catalyst:
+                    qual_ok, qual_tier = False, None
+                else:
+                    qual_ok, qual_tier = is_tradable_qualified_setup(
+                        sess,
+                        sim_long,
+                        sim_short,
+                        matched_tier=matched_tier,
+                        immediate_move_60m_pips=drifts["post_60m_pips"],
+                        immediate_move_15m_pips=drifts["post_15m_pips"],
+                    )
                 sc = score_decision_net_r(
                     action=eff_action,
                     side=eff_dir,
@@ -1668,6 +1720,7 @@ async def run_evolution_tick(
                     {
                         "t": ev_ts,
                         "event_id": ev_id,
+                        "origin_event_id": _extract_origin_event_id(r.get("context_json")),
                         "score": sc["score"],
                         "r_net": sc["r_net"],
                         "mae_penalty": float(sc.get("mae_penalty") or 0.0),
@@ -1750,7 +1803,9 @@ async def run_evolution_tick(
         ver_primary_rows = [
             r
             for r in v5_settled
-            if r.get("cluster_primary") and str(r["strategy_version"]) == active.version_id
+            if r.get("cluster_primary")
+            and str(r["strategy_version"]) == active.version_id
+            and str(r.get("event_iso") or "") >= promoted_at
         ]
         ver_reward_sum = round(
             sum(

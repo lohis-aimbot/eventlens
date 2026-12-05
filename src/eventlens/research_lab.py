@@ -1178,6 +1178,32 @@ def apply_event_cluster_dedup(
                 r["r_net"] = 0.0
                 r["mae_penalty"] = 0.0
 
+    # Pass 2b: Link stateful internal_review entries back to their originating HOLD event/article
+    # so disciplined pullback entries via watch_condition are never double-counted as misses.
+    fulfilled_origins: set[str] = set()
+    fulfilled_bases: set[str] = set()
+    for row in deduped:
+        if row.get("regime") != "active_entry":
+            continue
+        orig = str(row.get("origin_event_id") or "").strip()
+        if orig:
+            fulfilled_origins.add(orig)
+            orig_base = article_base_id(orig)
+            if orig_base is not None:
+                fulfilled_bases.add(orig_base)
+    if fulfilled_origins or fulfilled_bases:
+        for row in deduped:
+            if row.get("regime") != "missed_qualified_setup":
+                continue
+            eid = str(row.get("event_id") or "")
+            ebase = article_base_id(eid)
+            if eid in fulfilled_origins or (ebase is not None and ebase in fulfilled_bases):
+                row["cluster_primary"] = False
+                row["regime"] = "watchline_fulfilled_by_review"
+                row["score"] = 0.0
+                row["r_net"] = 0.0
+                row["mae_penalty"] = 0.0
+
     # Pass 3: Collapse same-direction misses/entries sharing the same price wave within wave_dedup_window_sec.
     wave_sec = max(0, int(wave_dedup_window_sec))
     if wave_sec > 0:

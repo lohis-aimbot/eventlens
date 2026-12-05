@@ -826,7 +826,7 @@ class SQLiteRuntimeStore:
     def has_review_dedup_key(self, dedup_key: str) -> bool:
         with self._lock:
             row = self.db.execute(
-                "SELECT 1 FROM runtime_reviews WHERE dedup_key=?",
+                "SELECT 1 FROM runtime_reviews WHERE dedup_key=? AND state NOT IN ('reasoning_failed', 'expired', 'awaiting_market_quote')",
                 (dedup_key,),
             ).fetchone()
             return row is not None
@@ -923,10 +923,15 @@ class SQLiteRuntimeStore:
         decision: AgentDecision | None = None,
     ) -> None:
         now_utc = _utc(now)
+        release_dedup = state in ("reasoning_failed", "expired", "awaiting_market_quote")
         with self._lock, self.db:
             self.db.execute(
                 """UPDATE runtime_reviews
-                SET state=?,
+                SET dedup_key=CASE
+                        WHEN ? AND dedup_key NOT LIKE '%:failed:%' THEN dedup_key || ':failed:' || review_id
+                        ELSE dedup_key
+                    END,
+                    state=?,
                     decision_id=COALESCE(?, decision_id),
                     model_version=COALESCE(?, model_version),
                     portfolio_action=COALESCE(?, portfolio_action),
@@ -934,6 +939,7 @@ class SQLiteRuntimeStore:
                     updated_at=?
                 WHERE review_id=?""",
                 (
+                    1 if release_dedup else 0,
                     state,
                     decision.decision_id if decision is not None else None,
                     decision.model_version if decision is not None else None,
@@ -1366,12 +1372,17 @@ class IntradayEventRuntime:
             )
 
         # 3. Record initial receipt if not yet recorded
+        effective_received_at = (
+            _utc(review_context.triggered_at)
+            if review_context is not None
+            else event.received_timestamp
+        )
         if existing_row is None or existing_row["reason"] == "bundle_bound":
             if self.state_store is not None:
                 self.state_store.upsert_event_state(
                     event_id=event.event_id,
                     source_reference=event.source_reference,
-                    received_at=event.received_timestamp,
+                    received_at=effective_received_at,
                     now=now,
                     state="received",
                     reason="event_persisted",
@@ -1631,7 +1642,7 @@ class IntradayEventRuntime:
             )
 
         decision_lag_ms = max(
-            0, int((decision.completed_at - event.received_timestamp).total_seconds() * 1000)
+            0, int((decision.completed_at - effective_received_at).total_seconds() * 1000)
         )
         await log(
             "agent",
@@ -2867,7 +2878,12 @@ class ShadowRunner:
                 remaining_run = (run_end - check_now).total_seconds()
                 if remaining_run < required_window:
                     return "insufficient_remaining_run_window_for_new_risk"
-        if enforce_window and self.quote_store is not None:
+        is_rotating_continuous_bridge = (
+            self._run_duration_seconds is None
+            and self._quote_collector is not None
+            and bool(getattr(self._quote_collector, "allow_multiple_sessions", False))
+        )
+        if enforce_window and self.quote_store is not None and not is_rotating_continuous_bridge:
             bridge_rem = self.quote_store.active_session_remaining_seconds(
                 check_now, basis=self.basis
             )
@@ -3850,6 +3866,12 @@ class ShadowRunner:
                         now=_utc(self.clock()),
                         decision=cycle_res.decision,
                     )
+                elif cycle_res.status in (
+                    "reasoning_failed",
+                    "expired",
+                    "awaiting_market_quote",
+                ):
+                    self._in_memory_review_dedup.discard(chosen_dedup)
                 results.append(cycle_res)
             except TimeoutError:
                 now_to = _utc(self.clock())
@@ -3863,7 +3885,7 @@ class ShadowRunner:
                     store.upsert_event_state(
                         event_id=review_event.event_id,
                         source_reference=review_event.source_reference,
-                        received_at=review_event.received_timestamp,
+                        received_at=now_iter,
                         now=now_to,
                         state="reasoning_failed",
                         reason="llm_decision_timeout",
@@ -3880,6 +3902,8 @@ class ShadowRunner:
                     )
                     store.append_audit(rec)
                     await self.runtime.audit_sink.append(rec)
+                else:
+                    self._in_memory_review_dedup.discard(chosen_dedup)
 
         return tuple(results)
 
