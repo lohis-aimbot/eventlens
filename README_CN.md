@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-172_Passing-10b981?style=flat-square" alt="172 项测试通过" />
+  <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 项测试通过" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/实时看板-Live_PWA-2563eb?style=flat-square" alt="在线实时看板" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
   <img src="https://img.shields.io/badge/Strategy-v5_自动进化-6366f1?style=flat-square" alt="Strategy v5 自动进化" />
@@ -15,6 +15,8 @@
 <p align="center">
   <a href="README.md">English</a> | <strong>简体中文</strong> &nbsp;·&nbsp;
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><strong>在线实时看板 ↗</strong></a> &nbsp;·&nbsp;
+  <a href="docs/blueprint-v3-multi-asset_CN.md"><strong>多品种小资金蓝图 v3</strong></a> &nbsp;·&nbsp;
+  <a href="docs/research/2026-12-multi-asset-small-account-benchmark.md">2年基准评测</a> &nbsp;·&nbsp;
   <a href="docs/blueprint-v2_CN.md">研究蓝图 v2</a> &nbsp;·&nbsp;
   <a href="https://lohis-aimbot.github.io/eventlens/">项目可视化概览 ↗</a>
 </p>
@@ -33,6 +35,9 @@
 
 ## 最新进展与研究日志
 
+- **`[2026/12/08]`** 发布 **[多品种小资金演进与工程蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)**（[English](docs/blueprint-v3-multi-asset.md)）与 **[2 年 7 品种基准评测报告](docs/research/2026-12-multi-asset-small-account-benchmark.md)**：基于 7 品种 2 年真实 Pepperstone M5 数据（`2025-01` → `2026-12`，共 **`1,043,423`** 根），证实 `XAUUSD` `09:30–09:45 NY 15m-ORB`（`319` 笔/`165` 笔每年，`+73.9R`，`PF 1.40`）与 `NAS100` / `USDJPY` / `EURUSD` 宏观引擎日收益近零相关（`r = -0.004..-0.034`）；证伪淘汰 `BTCUSD`（`-1.6R..-8.0R`）、`SpotCrude`（`30.4%` 点差摩擦，`-5.6R..-16.4R`）与 `XAGUSD`（最小保证金 `112.74 USD` 占 69% 资金）；并针对 **`160 USD` Demo → `125 USD` 实盘** 锁定 **三阶段自动资金阶梯**（`220 USD` 以下锁定黄金、先跑细颗粒度宏观三件套，突破 `220 USD` 自动解锁黄金，2026 高波冷启动实现 `125 USD → 262.8 USD`、2 年跑至 `955.8 USD`）。
+- **`[2026/12/07]`** 完成 `EUR/USD` 2 年 **`233/233` 条去时间泄露 `gemini-4-hydrogen` 盲测**（`thinkingLevel="low"`，`0` 报错，`142 SKIP / 46 SHORT / 45 LONG`）：Gemini 4 语义过滤 + `-35%` 回踩入场配合 Qullamaggie `1.5×ATR` 动态止损与 `M15 10 EMA` 出场将 `PF` 推升至 **`1.39`（`QM_Split10E`，胜率 `60.0%`）–`1.55`（`QM_Full10E`，`+9.75R`）**，最大回撤较纯机械入场骤降 **`66%`**（`12.74R → 4.37R`）；证伪 `EUR/USD` `5m-ORB`、小样本机器学习筛选与连胜加倍反马丁；同时定位到云端 [`risk.py`](src/eventlens/trading/risk.py#L223-L227) 将 `allowed_entry_sessions` 写死为 `("london", "overlap")`，意外拦截了 `100%` 的 `14:00 NY` (`late_ny`) FOMC 决议（占回测总利润的 `69%–82%`）。
+- **`[2026/12/05]`** 发布线上热修复 `b6a4e69` 并部署至 `eventlens-demo-01`：根治 `12h` 报价文件轮转导致的观察线冻结、修正复盘延迟时间戳归因、保护去重重试逻辑并清理 `evolution.sqlite` 误判 NFP 踏空回滚（`188/188` 测试通过）。
 - **`[2026/12/01]`** 根治 `observer.sqlite` 全表慢查询卡死主循环（`11.3s → < 10ms`）并加固半开连接快速断流恢复：重写 `src/eventlens/observer.py` 中的 `evaluate_observer_stream_health`，采用递归 CTE 索引跳跃扫描、`observer_sightings` 关联及 B-Tree 仅索引计数（新增 `idx_observer_polls_health`、`provider` 按需过滤及 `WAL` `synchronous=NORMAL`）；在 `src/eventlens/runtime.py` 中将 `source_health_provider` 下放至 `asyncio.to_thread` 线程池并在快照 `post_market` **之前** 执行，彻底杜绝健康检查把新鲜盘口拖成 `stale_market_quote`；同步为 `libtcpkeepalive.so` 注入 `TCP_USER_TIMEOUT = 25000` 并收紧 `15s/5s/3` 探活。期间云端自动进化完成首次真实打擂晋升（**`v5.0` → `v5.1`**，捕获率 `42.9%`）并斩获 `v5.1` 首笔实盘盈利（`+5.6p` / `+1.00 USD`）。
 - **`[2026/11/30]`** 加固云端 `24×5` 并发与桥接稳定性：全库统一开启 SQLite `WAL` 模式与 `busy_timeout=15000`（`QuoteStore` 启用 `synchronous=NORMAL` 消除刷盘阻塞），优化 `evolve-tick` 在无新成熟事件时惰性跳过 21 天全表行情扫描，为看板导出脚本增加 `flock` 互斥锁及 `IOSchedulingClass=idle` 后台 I/O 降权，为 `cTrader CLI` 容器注入 `LD_PRELOAD` 内核态 TCP Keepalive（`libtcpkeepalive.so`, `25s/10s/4`）并对齐 `MTU=1460`，同时在看门狗与 `EventLensCliBridge.cs` 中豁免纽约 `16:55–17:15` 日切停盘窗口（`MaxIdleTickSeconds=1200`）。
 - **`[2026/11/27]`** 上线 **Auto-Evolution 自动进化与反缩头乌龟奖惩引擎**（`src/eventlens/evolution.py`、`eventlens-shadow evolve-tick`、`eventlens-evolution.timer`）：每 `30 分钟` 对走完 `4 小时` 观察窗的事件做因果结算与严格踏空扣分（`alpha_miss = 1.0x`，漏 `T3 >= 25p` 大单边按 `1.25x` 重罚，躺平奖励压缩至 `+0.05`），设 `>= 40%` 合格机会捕获率一票否决；每满 `6` 个成熟簇或 `48` 小时自动生成候选策略并打擂晋升，无感热更新 `active_strategy.json`；配置**防乱亏 + 防装死双保险自动回滚**（实盘连亏 `2` 单 / `-2.0R` **或** 含踏空奖励总分 `<= -1.5` 立即退回上一稳态版并拉黑废案），并在 Web 看板实时展示进化考评台（`docs/dashboard/index.html`）。
@@ -125,7 +130,7 @@ EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**
 
 | 可信等级 | 当前已覆盖范围 |
 |---|---|
-| **离线验证（Offline-Verified）** | **`172` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`24 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 硬风控、自动进化算分与双回滚、反乌龟捕获门禁及只读导出管线 |
+| **离线验证（Offline-Verified）** | **`188` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`26 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 硬风控、自动进化算分与双回滚、反乌龟捕获门禁及只读导出管线 |
 | **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、`demo-reconcile`、有界 `demo-smoke`、`24×5` 连续 EUR/USD 报价与一手新闻 SQLite 沉淀（11 月 11 日至今）及 Strategy v5 受控 Demo 前向运行 |
 | **持续自动进化** | 云端 `eventlens-evolution.timer`（每 `30m` 结算、`-1.0x / -1.25x` T3 踏空倒扣、`>= 40%` 捕获一票否决、`6` 簇/`48h` Meta-Optimizer 打擂、无感热更新及 `2` 连亏 / `-1.5` 分自动回滚） |
 | **物理阻断（Hard-Blocked）** | 一切真实资金账户（Live）与实盘券商接口（代码与桥接器双层 `!Account.IsLive` 拦截） |
@@ -143,6 +148,16 @@ EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**
 | **第 4 关 · v5 升级与自动进化** | Stage A 盲测由 `gemini-4-hydrogen` 领跑 → 发布 **Strategy v5**（`v5.0`、欧盘门控、`T2`、每日复盘重置），解除 `--kill-switch` 并开启每 `30m` **自动进化闭环** | 已在 `eventlens-demo-01` 实盘运行 |
 
 完整中文工程与量化蓝图 → **[docs/blueprint-v2_CN.md](docs/blueprint-v2_CN.md)**
+
+### 下一代多品种小资金架构：蓝图 v3（`$160` Demo → `$125` 实盘）
+
+基于 2 年 **`1,043,423`** 根真实 Pepperstone M5 K 线与 **`233/233`** 条去泄露 Gemini 4 盲测，**[多品种小资金蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)** 将系统从单品种 `EUR/USD`（`~35` 笔/年）扩展为专为 **`160 USD` Demo → `125 USD` 小资金实盘**设计的双轨正交架构（单笔 `5%` 风险上限、`12%` 并发上限、`70%` 保证金钳位缩仓、`$35` 底线）：
+
+| 资金阶梯阶段 | 解锁品种与正交引擎 | 为什么必须在 `$125` 分阶段解锁 | 2026 高波冷启动 → 2 年离散实盘 (`5%` 风险) |
+|---|---|---|---|
+| **第一阶段（`35–220 USD`）** | **轨道 A 宏观 + Gemini 4（`-35%` 回踩）：** `NAS100` + `USDJPY` + `EURUSD`（已修复 `14:00 NY` FOMC 拦截） | `XAUUSD` 最小 `1 oz` 在 2026 均损达 `11.14 USD`（`125 USD` 直接跑会被拒单 84%）；细手数宏观三件套（`0.49–2.90 USD` 止损）零拒单破局 | 仅第一阶段：**`252.2 USD`**（`108` 笔）→ **`416.1 USD`** |
+| **第二阶段（`220–600 USD`）** | 解锁 **轨道 B（`XAUUSD` `09:30–09:45 NY` `15m-ORB`）** + 二阶段 `0.5x` 免费滚仓（`qty >= 2 * step`） | 与宏观零相关（`r = -0.004..-0.034`），把高质量年化火力推至 `~215–245` 笔/年 | **`阶梯 $220 + 滚仓`**：**`262.8 USD`** → **`955.8 USD`**（`$163.8` 全周期无锁达 `3,419.6 USD`） |
+| **第三阶段（`>= 600 USD`）** | 自动降档锁利（`5% → 4%`，`>= 1,500 USD` 再降至 `2.5%`） | 脱离小资金区间后锁定数倍盈利、收敛回撤，严格守住先 Demo 验收再转实盘的 `!Account.IsLive` 铁门槛 | 完整数据集与报告 → **[2 年基准评测](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
 
 ---
 
@@ -169,7 +184,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# 运行完整 CI 质量门禁（172 项测试通过）
+# 运行完整 CI 质量门禁（188 项测试通过）
 ruff check .
 ruff format --check .
 mypy src
@@ -210,7 +225,7 @@ Ubuntu 24.04 + Docker `.NET 6` 云端无人值守配置手册 → **[docs/cloud-
 ## 7. 仓库结构与文档索引
 
 <details>
-<summary><strong>项目目录结构（24 个核心源码文件与云端部署组件）</strong></summary>
+<summary><strong>项目目录结构（26 个核心源码文件与云端部署组件）</strong></summary>
 
 ```text
 eventlens/
@@ -239,11 +254,12 @@ eventlens/
 ├── ctrader/EventLensCliBridge/      .NET 6 cBot（cTrader.Automate 1.0.21）与锁包清单
 ├── deploy/gcp/                      Ubuntu 24.04 初始化、Docker Compose、看门狗、进化定时器与 systemd 单元
 ├── docs/
+│   ├── blueprint-v3-multi-asset_CN.md / .md 多品种小资金蓝图 v3（$160 Demo -> $125 实盘架构与阶梯）
 │   ├── blueprint-v2_CN.md / .md     总指挥蓝图 v2（第 0-4 关完整工程与量化设计）
 │   ├── dashboard/                   在线双语 PWA Web 看板、自动进化考评台与 Chart Lab
-│   └── research/                    云端预检审计、跨夜事故复盘与历史 FOMC 研究文档
+│   └── research/                    2 年跨品种与 Gemini 4 基准评测数据、云端审计与 FOMC 研究
 ├── configs/ & notebooks/            Stage A Colab 量化与 Reward 实验室及诊断 Notebook
-└── tests/                           172 项单元、协议、状态机、云端故障与自动进化测试
+└── tests/                           188 项单元、协议、状态机、云端故障与自动进化测试
 ```
 </details>
 
@@ -251,6 +267,8 @@ eventlens/
 
 | 文档 | 内容重点 |
 |---|---|
+| **[多品种小资金架构蓝图 v3 (中文 / EN)](docs/blueprint-v3-multi-asset_CN.md)** | `$160 Demo → $125 实盘` 预期对齐、三阶段资金阶梯、双轨多品种架构与 4 里程碑推进计划 |
+| **[2 年多品种与 Gemini 4 基准报告](docs/research/2026-12-multi-asset-small-account-benchmark.md)** | 7 品种 `104 万` 根 M5 实测、`233/233` Gemini 4 盲测、FOMC 漏单审计与 [结构化基准 JSON](docs/research/2026-12-multi-asset-small-account-benchmark.json) |
 | **[总指挥研究与工程蓝图 v2 (中文 / EN)](docs/blueprint-v2_CN.md)** | 11 月 11–24 日实况复盘、Phase A/B 路线、`Net-R` 奖惩公式、4 出场模板与 `Chart Lab` 方案 |
 | **[系统架构与模块地图](docs/architecture.md)** | 数据契约与神经符号风控职责边界 |
 | **[云端 24×5 部署手册](docs/cloud-24x5-deployment.md)** | Ubuntu 24.04 `systemd` + Docker `EventLensCliBridge` 部署与 Demo 验收规范 |

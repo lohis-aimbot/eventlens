@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-172_Passing-10b981?style=flat-square" alt="172 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
   <img src="https://img.shields.io/badge/Strategy-v5_Auto--Evolution-6366f1?style=flat-square" alt="Strategy v5 + Auto-Evolution" />
@@ -15,6 +15,8 @@
 <p align="center">
   <strong>English</strong> | <a href="README_CN.md">简体中文</a> &nbsp;·&nbsp;
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><strong>Live Web Dashboard ↗</strong></a> &nbsp;·&nbsp;
+  <a href="docs/blueprint-v3-multi-asset.md"><strong>Blueprint v3 (Multi-Asset)</strong></a> &nbsp;·&nbsp;
+  <a href="docs/research/2026-12-multi-asset-small-account-benchmark.md">Benchmark Report</a> &nbsp;·&nbsp;
   <a href="docs/blueprint-v2.md">Blueprint v2</a> &nbsp;·&nbsp;
   <a href="https://lohis-aimbot.github.io/eventlens/">Visual Overview ↗</a>
 </p>
@@ -33,6 +35,9 @@
 
 ## News & Research Log
 
+- **`[2026/12/08]`** Published **[Multi-Asset Small-Account Architecture Blueprint v3](docs/blueprint-v3-multi-asset.md)** ([中文版](docs/blueprint-v3-multi-asset_CN.md)) & **[2-Year Championship Benchmark](docs/research/2026-12-multi-asset-small-account-benchmark.md)** across **`1,043,423`** real Pepperstone M5 bars (`7` instruments, `2025-01` → `2026-12`): proved `XAUUSD` `NY 09:30–09:45 15m-ORB` (`319` trades / `165/yr`, `+73.9R`, `PF 1.40`) is near-zero correlated (`r = -0.004..-0.034`) with `NAS100` / `USDJPY` / `EURUSD` macro engines; eliminated `BTCUSD` (`-1.6R..-8.0R`), `SpotCrude` (`30.4%` friction, `-5.6R..-16.4R`), and `XAGUSD` (`112.74 USD` min margin); and designed a **3-Phase Capital Ladder** for `160 USD` Demo → `125 USD` Live (`NAS100 + USDJPY + EURUSD` below `220 USD`, unlocking `XAUUSD` at `220 USD`, turning `125 USD` into `262.8 USD` in 2026 cold-start / `955.8 USD` over 2 years at `5%` risk).
+- **`[2026/12/07]`** Completed **`233/233` Date-Redacted Gemini 4 Hydrogen Blind Backtest** (`thinkingLevel="low"`, `0` API errors, `142 SKIP / 46 SHORT / 45 LONG`) on 2-year `EUR/USD`: combining Gemini 4 catalyst filtering + `-35%` Pullback Watchline with Qullamaggie `1.5×ATR` stops & `M15 10 EMA` exits lifted `PF` to **`1.39` (`QM_Split10E`, `WR 60.0%`)–`1.55` (`QM_Full10E`, `+9.75R`)** and cut MaxDD by **`66%`** (`12.74R → 4.37R`) over pure mechanical entries (`+2.73R` / `11.51R DD` on Gemini `SKIP`s); falsified `EUR/USD` `5m-ORB`, small-sample ML, and Anti-Martingale streak doubling; and uncovered a live [`risk.py`](src/eventlens/trading/risk.py#L223-L227) bug where `allowed_entry_sessions=("london", "overlap")` accidentally blocked `100%` of `14:00 NY` (`late_ny`) FOMC decisions (`69%–82%` of total backtest profit).
+- **`[2026/12/05]`** Deployed commit `b6a4e69` fixing four production runtime/evolution/dashboard issues on `eventlens-demo-01`: eliminated the `12h` bridge watchline freeze across quote-file rotations, corrected review lag timestamp attribution, guarded deduplication retries, and prevented false NFP miss rollbacks in `evolution.sqlite` (`188/188` pytest green).
 - **`[2026/12/01]`** Eliminated an `11.3s` `observer.sqlite` full-table scan (`observer_polls`) on live risk checks and hardened bridge send-queue recovery: rewrote `evaluate_observer_stream_health` in `src/eventlens/observer.py` using recursive CTE index skip-scans, `observer_sightings` join, and index-only B-tree counts (`idx_observer_polls_health`, `< 10ms` + optional `provider` filter, `WAL` `synchronous=NORMAL`), moved `source_health_provider` off the `asyncio` event loop via `asyncio.to_thread` *before* snapshotting `post_market` in `src/eventlens/runtime.py` so source-health queries can never age live quotes past `max_quote_age`, and added `TCP_USER_TIMEOUT = 25000` with tighter `15s/5s/3` keepalives in `libtcpkeepalive.so`. Concurrent cloud validation recorded the first live Meta-Optimizer Arena promotion (**`v5.0` → `v5.1`**, `42.9%` capture) and `v5.1`'s first profitable live Demo trade (`+5.6p` / `+1.00 USD`).
 - **`[2026/11/30]`** Hardened cloud `24×5` runtime concurrency & bridge resilience: enabled SQLite `WAL` mode + `busy_timeout=15000` across all runtime/broker/quote stores (`synchronous=NORMAL` on `QuoteStore`), made `evolve-tick` lazily skip redundant 21-day quote bar scans when no newly matured events exist, added `flock` serialization + `IOSchedulingClass=idle` on background dashboard/evolution units, injected container `LD_PRELOAD` TCP keepalives (`libtcpkeepalive.so`, `25s/10s/4`) with Docker bridge `MTU=1460`, and exempted daily NY `16:55–17:15` rollover lulls in the watchdog and `EventLensCliBridge.cs` (`MaxIdleTickSeconds=1200`).
 - **`[2026/11/27]`** Shipped the **Auto-Evolution & Anti-Turtle Reward Engine** (`src/eventlens/evolution.py`, `eventlens-shadow evolve-tick`, `eventlens-evolution.timer`): settles matured `4h` events every `30m` using strict anti-turtle penalties (`alpha_miss = 1.0x`, `1.25x` on missed `T3 >= 25p` moves, `+0.05` idle avoid cap), enforces a `>= 40%` qualified opportunity capture veto, runs a `6`-cluster / `48h` Meta-Optimizer Arena that hot-reloads `active_strategy.json` within hard bounds, protects Demo capital via a **dual-trigger auto-rollback circuit breaker** (`2` consecutive stop-losses / `-2.0R` live OR `<= -1.5` matured anti-turtle reward score), and exposes the live **Auto-Evolution Scoreboard** in `docs/dashboard/index.html`.
@@ -125,7 +130,7 @@ EventLens treats **unfiltered forward telemetry** as first-class scientific evid
 
 | Verification Tier | Current Evidence |
 |---|---|
-| **Offline-Verified** | **`172` automated tests** (`pytest -q`), strict `mypy src` (`24 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 risk gates, Auto-Evolution settlement, dual rollback, anti-turtle capture veto, and `research_lab` exports |
+| **Offline-Verified** | **`188` automated tests** (`pytest -q`), strict `mypy src` (`26 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 risk gates, Auto-Evolution settlement, dual rollback, anti-turtle capture veto, and `research_lab` exports |
 | **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, `demo-reconcile`, bounded `demo-smoke`, continuous `24×5` EUR/USD tick & Tier-1 macro SQLite accumulation (`Nov 11–present`), and Strategy v5 forward Demo execution |
 | **Autonomous Evolution** | Cloud `eventlens-evolution.timer` (`30m` settlement, `-1.0x / -1.25x` T3 miss penalties, `>= 40%` capture veto, `6`-cluster/`48h` Meta-Optimizer Arena, `active_strategy.json` hot-reload, and `2`-loss / `-1.5` score rollback guard) |
 | **Hard-Blocked** | Real-money Live broker endpoints and accounts (`!Account.IsLive` enforced in code & execution bridge) |
@@ -143,6 +148,16 @@ EventLens treats **unfiltered forward telemetry** as first-class scientific evid
 | **Stage 4 · Strategy v5 & Auto-Evolution** | Stage A OOS win by `gemini-4-hydrogen` -> shipped **Strategy v5** (`v5.0`, `london/overlap`, `T2`, daily review reset), lifted `--kill-switch`, and activated 30m **Auto-Evolution Engine** | Live on `eventlens-demo-01` |
 
 Full technical specification → **[docs/blueprint-v2.md](docs/blueprint-v2.md)**
+
+### Next-Phase Architecture: Blueprint v3 (Multi-Asset Small-Account Evolution)
+
+Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) and **`233/233`** date-redacted Gemini 4 blind runs, **[Blueprint v3](docs/blueprint-v3-multi-asset.md)** extends EventLens from single-pair `EUR/USD` (`~35` trades/yr) to an orthogonal multi-asset architecture sized specifically for **`160 USD` Demo → `125 USD` Live** (`5.0%` max risk/trade, `12%` open-risk cap, `70%` Margin-Clamp, `$35` floor):
+
+| Phase / Capital Band | Active Assets & Orthogonal Tracks | Why This Band Exists (Discrete `$125` Reality) | 2026 Cold-Start -> 2yr Clamped (`5%` Risk) |
+|---|---|---|---|
+| **Phase 1 (`35–220 USD`)** | **Track A Macro + Gemini 4 (`-35%` Pullback):** `NAS100` + `USDJPY` + `EURUSD` (`late_ny` FOMC fixed) | `XAUUSD` `1 oz` min-lot stop averaged `11.14 USD` in 2026 (`84%` skipped at `$125`); fine-lot Macro (`0.49–2.90 USD` SL) compounds past `220 USD` with `0` skips | `Phase 1 Only`: **`252.2 USD`** (`108` trades) → **`416.1 USD`** |
+| **Phase 2 (`220–600 USD`)** | Unlock **Track B (`XAUUSD` `09:30–09:45 NY` `15m-ORB`)** + `0.5x` Free-Roll Pyramid (`qty >= 2 * step`) | Zero-correlation (`r = -0.004..-0.034`) structural engine raises annual cadence to `~215–245/yr` | **`Ladder220 + Pyr`**: **`262.8 USD`** → **`955.8 USD`** (`163.8 USD` full-2yr w/o lock: `3,419.6 USD`) |
+| **Phase 3 (`>= 600 USD`)** | Automatic risk taper (`5% → 4%`, then `2.5% >= 1,500 USD`) | Locks multi-bagger equity gains and cuts tail drawdown while preserving Demo-First `!Account.IsLive` gate | Verified data & full report → **[Benchmark Report](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
 
 ---
 
@@ -169,7 +184,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# Run full quality & test gate (CI parity: 172 tests)
+# Run full quality & test gate (CI parity: 188 tests)
 ruff check .
 ruff format --check .
 mypy src
@@ -210,7 +225,7 @@ Headless `24×5` Linux provisioning & Docker `.NET 6` bridge runbook → **[docs
 ## 7. Repository Map & Documentation
 
 <details>
-<summary><strong>Repository structure (verified 24 source files &amp; deployment tree)</strong></summary>
+<summary><strong>Repository structure (verified 26 source files &amp; deployment tree)</strong></summary>
 
 ```text
 eventlens/
@@ -239,11 +254,12 @@ eventlens/
 ├── ctrader/EventLensCliBridge/      .NET 6 cBot (cTrader.Automate 1.0.21) + packages.lock.json
 ├── deploy/gcp/                      Ubuntu 24.04 setup, Docker compose, watchdog, evolution timer & units
 ├── docs/
+│   ├── blueprint-v3-multi-asset.md / _CN.md Multi-Asset Small-Account Blueprint v3 ($160 Demo -> $125 Live)
 │   ├── blueprint-v2.md / _CN.md     Signed-off Commander Blueprint v2 (Stages 0-4)
 │   ├── dashboard/                   Live bilingual PWA Web Dashboard, Evolution Scoreboard & Chart Lab
-│   └── research/                    Preflight audits, overnight audits & historical FOMC studies
+│   └── research/                    2-yr multi-asset & Gemini 4 benchmarks, audits & FOMC studies
 ├── configs/ & notebooks/            Stage A Colab Quant & Reward Lab + diagnostic notebooks
-└── tests/                           172 unit, protocol, integration, cloud-audit & auto-evolution tests
+└── tests/                           188 unit, protocol, integration, cloud-audit & auto-evolution tests
 ```
 </details>
 
@@ -251,6 +267,8 @@ eventlens/
 
 | Document | Focus |
 |---|---|
+| **[Multi-Asset Small-Account Blueprint v3 (EN / 中文)](docs/blueprint-v3-multi-asset.md)** | `$160 Demo → $125 Live` expectation alignment, 3-Phase Capital Ladder, Track A/B multi-asset design & 4-milestone rollout |
+| **[2-Year Multi-Asset & Gemini 4 Benchmark](docs/research/2026-12-multi-asset-small-account-benchmark.md)** | `1.04M` real M5 bars across 7 symbols, `233/233` Gemini 4 blind stats, FOMC bug audit & [machine-readable JSON](docs/research/2026-12-multi-asset-small-account-benchmark.json) |
 | **[Commander Blueprint v2 (EN / 中文)](docs/blueprint-v2.md)** | Nov 11–24 live Demo autopsy, Stage A/B roadmap, `Net-R` reward math, exit templates & Chart Lab spec |
 | **[Architecture & Module Map](docs/architecture.md)** | Subsystem responsibilities and neuro-symbolic boundaries |
 | **[Cloud 24×5 Deployment](docs/cloud-24x5-deployment.md)** | Ubuntu 24.04 `systemd` + Docker `EventLensCliBridge` provisioning and Demo acceptance gates |
