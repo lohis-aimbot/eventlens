@@ -633,17 +633,11 @@ def _collect_decisions_and_funnel(
                 _extract_headline_and_meta(raw_text) if raw_text else (str(row["event_id"]), None)
             )
             eff_decision_lag_ms = row["receipt_to_decision_ms"]
-            if (
-                ctx is not None
-                and ctx.review_context is not None
-                and decision is not None
-            ):
+            if ctx is not None and ctx.review_context is not None and decision is not None:
                 eff_decision_lag_ms = max(
                     0,
                     int(
-                        (
-                            decision.completed_at - ctx.review_context.triggered_at
-                        ).total_seconds()
+                        (decision.completed_at - ctx.review_context.triggered_at).total_seconds()
                         * 1000
                     ),
                 )

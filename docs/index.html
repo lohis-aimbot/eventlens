@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EventLens — 从宏观事件到可审计的外汇决策</title>
+  <title>EventLens — 从宏观事件与日内结构到可审计的多品种决策 (v5.1 / v3)</title>
   <link rel="icon" type="image/svg+xml" href="assets/eventlens-logo.svg" />
   <style>
     :root {
@@ -478,21 +478,25 @@
   <header class="hero">
     <img class="hero-lens" src="assets/eventlens-logo.svg" alt="EventLens Sapphire Optical Lens" />
     <div class="eyebrow">
-      <span data-zh>持久化假设记忆 · 独立风控 · Shadow 研究</span>
-      <span data-en>Thesis Memory · Independent Risk · Shadow Research</span>
+      <span data-zh>Gemini 4 语义过滤 · Qullamaggie 动态风控 · 蓝图 v3 多品种阶梯</span>
+      <span data-en>Gemini 4 Semantics · Qullamaggie Exits · Blueprint v3 Multi-Asset</span>
     </div>
     <h1>
-      <span data-zh>从全球宏观事件，<br />到<span class="grad">可审计的外汇决策</span>。</span>
-      <span data-en>Turn macro events into<br /><span class="grad">auditable FX decisions</span>.</span>
+      <span data-zh>双轨量化研究，<br />锻造<span class="grad">可审计的多品种决策</span>。</span>
+      <span data-en>Dual-track macro &amp; ORB,<br /><span class="grad">auditable small-account scale</span>.</span>
     </h1>
     <p class="lead">
-      <span data-zh>EventLens 将大模型语义推理、持久化逻辑记忆与确定性硬风控解耦，<br />为 EUR/USD 宏观窗口提供透明、可追溯的日内研究底座。</span>
-      <span data-en>EventLens decouples LLM macro reasoning and persistent thesis memory from deterministic hard risk for transparent intraday EUR/USD research.</span>
+      <span data-zh>EventLens 将大模型宏观推理与确定性硬风控、Qullamaggie 动态止盈物理隔离；基于 7 品种 104 万根 M5 实测，从 EUR/USD 稳态进化向 $160 Demo → $125 实盘多品种阶梯架构。</span>
+      <span data-en>EventLens decouples Gemini 4 macro reasoning from deterministic hard risk and Qullamaggie trailing exits—scaling from live EUR/USD v5.1 to an orthogonal multi-asset $160 Demo → $125 Live blueprint.</span>
     </p>
     <div class="cta-row">
-      <a class="btn-primary" href="#quickstart">
-        <span data-zh>快速开始</span>
-        <span data-en>Get Started</span>
+      <a class="btn-primary" href="dashboard/index.html">
+        <span data-zh>打开实时看板 &amp; v3 实验室 ↗</span>
+        <span data-en>Open Live Dashboard &amp; v3 Lab ↗</span>
+      </a>
+      <a class="btn-secondary" href="https://github.com/lohis-aimbot/eventlens/blob/main/docs/blueprint-v3-multi-asset_CN.md" target="_blank" rel="noopener">
+        <span data-zh>阅读多品种蓝图 v3</span>
+        <span data-en>Blueprint v3 Architecture</span>
       </a>
       <a class="btn-secondary" href="https://github.com/lohis-aimbot/eventlens" target="_blank" rel="noopener">
         <span data-zh>浏览 GitHub 仓库</span>
@@ -505,46 +509,46 @@
     <div class="container">
       <div class="section-header">
         <h2>
-          <span data-zh>清晰、克制的四阶闭环</span>
-          <span data-en>Four clear stages. Zero black boxes.</span>
+          <span data-zh>双轨制四阶闭环 · 零黑盒妥协</span>
+          <span data-en>Dual-track pipeline. Zero black boxes.</span>
         </h2>
         <p>
-          <span data-zh>大模型只负责阅读宏观信号与维护观点，绝不触碰券商密钥或越过硬风控边界。</span>
-          <span data-en>The LLM interprets news and updates theses; independent Python rules govern every risk boundary.</span>
+          <span data-zh>大模型只负责阅读一手宏观与过滤噪音，绝不触碰券商密钥或越过资金阶梯与硬风控红线。</span>
+          <span data-en>LLMs parse Tier-1 macro wire &amp; filter churn; pure Python rules govern Capital Ladder sizing, ATR stops, and execution.</span>
         </p>
       </div>
 
       <div class="grid-4">
         <div class="card">
           <span class="card-step">01 · OBSERVE</span>
-          <h3><span data-zh>一手英文宏观源</span><span data-en>Tier-1 Macro Wire</span></h3>
+          <h3><span data-zh>一手宏观与多周期 K 线</span><span data-en>Macro Wire &amp; Causal Bars</span></h3>
           <p>
-            <span data-zh>实时采集 investingLive、欧洲央行、美联储、美国经济分析局与宏观日历，自动聚合同一秒并发数据并严格区分发布与到达时钟。</span>
-            <span data-en>Captures investingLive, ECB, Fed, US BEA, and macro calendars with simultaneous release bundling and strict arrival timestamps.</span>
+            <span data-zh>实时采集 investingLive、Fed/FOMC、ECB 与美国经济分析局快讯，与 Pepperstone M5/M15/H1 因果指标流严格对齐到达时钟。</span>
+            <span data-en>Captures investingLive, Fed/FOMC, ECB, and BEA feeds alongside causal M5 ATR(14), M15 EMA, and completed H1 EMA(20) bars.</span>
           </p>
         </div>
         <div class="card">
           <span class="card-step">02 · REASON</span>
-          <h3><span data-zh>持久记忆与推理</span><span data-en>Thesis Memory</span></h3>
+          <h3><span data-zh>Gemini 4 + 正交 ORB</span><span data-en>Gemini 4 &amp; Structural ORB</span></h3>
           <p>
-            <span data-zh>基于 DeepSeek 结构化 JSON 单次推理与 SQLite 观点版本库，支持关键点位突破与定时的有界复盘重评。</span>
-            <span data-en>Single-pass DeepSeek JSON proposals backed by immutable SQLite thesis revisions and bounded stateful reviews.</span>
+            <span data-zh>轨道 A 采用 Gemini 4 Hydrogen（含 DeepSeek 容灾）筛选高胜率宏观；轨道 B 零延迟运行黄金 09:30 NY 15m-ORB（与宏观日相关性近 0）。</span>
+            <span data-en>Track A pairs Gemini 4 Hydrogen (+ DeepSeek failover) with -35% macro pullbacks; Track B runs zero-latency XAUUSD NY 15m-ORB.</span>
           </p>
         </div>
         <div class="card">
           <span class="card-step">03 · GOVERN</span>
-          <h3><span data-zh>确定性硬风控</span><span data-en>Hard Risk Engine</span></h3>
+          <h3><span data-zh>组合风控 v3 与资金阶梯</span><span data-en>Portfolio Risk &amp; Ladder</span></h3>
           <p>
-            <span data-zh>独立校验仓位上限、点差新鲜度与数据源健康度；点值止损、止盈与移动追踪完全脱离模型独立运行。</span>
-            <span data-en>Enforces sizing limits, quote freshness, and stale-feed gates while running pip SL/TP/trailing exits without the model.</span>
+            <span data-zh>执行三阶段 $220 资金阶梯、5% 单笔上限、12% 并发总敞口与保证金钳位缩仓，配合 1.5×ATR 止损与 M15 EMA 趋势追踪出场。</span>
+            <span data-en>Enforces $220 Gold unlock threshold, 5% risk cap, 12% open cap, Margin-Clamp sizing, 1.5×ATR stops, and M15 EMA exits.</span>
           </p>
         </div>
         <div class="card">
           <span class="card-step">04 · EXECUTE</span>
-          <h3><span data-zh>本地影子账本</span><span data-en>Shadow Accounting</span></h3>
+          <h3><span data-zh>.NET 6 桥接与自动进化</span><span data-en>.NET 6 Bridge &amp; Auto-Evo</span></h3>
           <p>
-            <span data-zh>记录本地 Shadow 模拟成交与佣金成本。券商下单已阻断，等待平仓、成交确认与持仓对账完成验收。</span>
-            <span data-en>Records simulated Shadow fills and commission costs. Broker orders are blocked pending position lifecycle and reconciliation acceptance.</span>
+            <span data-zh>容器化 cTrader CLI Bridge 严格锁定 !Account.IsLive 并核验 ClosingDealId；每 30 分钟运行反缩头乌龟打擂与双保险回滚。</span>
+            <span data-en>Headless cTrader CLI Bridge locks !Account.IsLive with ClosingDealId reconciliation and 30m anti-turtle arena auto-rollback.</span>
           </p>
         </div>
       </div>
@@ -555,72 +559,72 @@
     <div class="container">
       <div class="section-header">
         <div class="eyebrow">
-          <span data-zh>仅限 Demo 报价接入与本地 Shadow 模拟 · 多日云端无人值守待前向验收</span>
-          <span data-en>Demo Quotes &amp; Local Shadow Only · Multi-Day Cloud Run Pending Acceptance</span>
+          <span data-zh>24×5 云端 v5.1 Demo 实跑中 · v3 蓝图 M1–M4 渐进验收</span>
+          <span data-en>24×5 Cloud v5.1 Demo Live · Blueprint v3 M1–M4 Rollout</span>
         </div>
         <h2>
-          <span data-zh>连续 Shadow 云端运行支持</span>
-          <span data-en>Continuous Shadow cloud support</span>
+          <span data-zh>云端高可用架构与资金安全边界</span>
+          <span data-en>24×5 Cloud Resilience &amp; Capital Safeguards</span>
         </h2>
         <p>
-          <span data-zh>无需在本地电脑长开桌面端软件，一台轻量 Linux 云主机即可无头接入模拟盘实时报价。</span>
-          <span data-en>No desktop GUI or manual daily restarts—stream Demo quotes headlessly on a lightweight Ubuntu systemd VM.</span>
+          <span data-zh>基于 Docker + Ubuntu systemd 无头架构，兼顾不间断实网观测、自动进化寻优与小资金防爆底线。</span>
+          <span data-en>Headless Docker + Ubuntu systemd runtime combining continuous observation, 30m auto-evolution, and strict small-account protection.</span>
         </p>
       </div>
 
       <div class="bento">
         <div class="bento-card bento-dark bento-7">
           <div>
-            <div class="bento-tag">cTrader Open API · Pure Python</div>
+            <div class="bento-tag">EventLensCliBridge (.NET 6) · Auto-Evolution v5.1</div>
             <h3>
-              <span data-zh>原生 TLS/TCP 直连报价流与 Token 自动续期</span>
-              <span data-en>Headless TLS/TCP quote streaming &amp; auto-rotated tokens</span>
+              <span data-zh>无头容器桥接、SQLite WAL 并发与 30m 打擂热更新</span>
+              <span data-en>Headless .NET 6 Bridge, SQLite WAL &amp; 30m Arena Hot-Reload</span>
             </h3>
             <p>
-              <span data-zh>零第三方冗余依赖直连 demo.ctraderapi.com:5036，自动缓存增量 Bid/Ask、校验 0.0 pip 原始点差佣金、断线指数退避重连，并以 0600 权限原子落盘刷新 Token。</span>
-              <span data-en>Connects directly to demo.ctraderapi.com:5036 using standard Python asyncio/ssl, handling delta ticks, 12h session rotation, and atomic 0600 OAuth token refresh.</span>
+              <span data-zh>Ubuntu Docker 运行 cTrader CLI Bridge 并注入内核态 TCP_USER_TIMEOUT 保活，12h 自动轮转盘口流；服务端全库开启 WAL 并发与 &lt;10ms 索引跳跃健康检查，每 30 分钟按反乌龟规则结算并安全热更新策略参数。</span>
+              <span data-en>Containerized cTrader Automate 1.0.21 bridge with TCP keepalive hardening feeds WAL-backed SQLite stores and &lt;10ms index skip-scan health gates while settling 4h anti-turtle scores every 30m.</span>
             </p>
           </div>
         </div>
 
         <div class="bento-card bento-5">
           <div>
-            <div class="bento-tag"><span data-zh>双重 Demo 校验</span><span data-en>Double Demo-Only Lock</span></div>
+            <div class="bento-tag"><span data-zh>三阶段资金阶梯 · Demo 先行</span><span data-en>Capital Ladder · Demo-First Gate</span></div>
             <h3>
-              <span data-zh>程序拒绝实盘账户鉴权</span>
-              <span data-en>Live account authentication blocked</span>
+              <span data-zh>$220 以下锁黄金 · 严守 !Account.IsLive</span>
+              <span data-en>$220 Gold Unlock · Strict !Account.IsLive</span>
             </h3>
             <p>
-              <span data-zh>同时锁定服务器域名与鉴权前 isLive == False 核验；实盘服务器配置被拒绝，账户鉴权前检查账户类型。</span>
-              <span data-en>Blocks live hostnames and verifies isLive == False prior to account authentication; broker order submission is also disabled.</span>
+              <span data-zh>$125/$160 起步仅跑 NAS100+USDJPY+EURUSD，突破 $220 自动解锁黄金；晋级 $125 实盘前需在 $160 Demo 跑满 &ge;30 笔且 PF &gt; 1.15。</span>
+              <span data-en>Below $220 trades fine-lot NAS100+USDJPY+EURUSD (zero 2026 Gold min-lot skips); Live remains locked until &ge;30 Demo closes with PF &gt; 1.15.</span>
             </p>
           </div>
         </div>
 
         <div class="bento-card bento-6">
           <div>
-            <div class="bento-tag"><span data-zh>成本熔断保护</span><span data-en>Cost Circuit Breaker</span></div>
+            <div class="bento-tag"><span data-zh>前置降噪与成本熔断</span><span data-en>Noise Filter &amp; Cost Circuit Breaker</span></div>
             <h3>
-              <span data-zh>每日大模型预算上限</span>
-              <span data-en>Daily LLM call cap</span>
+              <span data-zh>Gemini 4 砍掉 61% 噪音与 66% 回撤</span>
+              <span data-en>61% Noise Cut &amp; 66% MaxDD Compression</span>
             </h3>
             <p>
-              <span data-zh>通过 --max-daily-llm-calls 锁定每日 UTC 模型调用上限；即使突发新闻刷屏触发熔断，报价和 Shadow 保护任务继续独立调度。</span>
-              <span data-en>Caps daily UTC paid model calls while keeping live quote ingestion and Shadow protective monitoring independently scheduled.</span>
+              <span data-zh>tier1-eurusd-filter-v2 与每日调用上限双层限流；2 年盲测中 Gemini 4 主动跳过 142/233 条低质事件，将回撤从 12.74R 压至 4.37R（PF 1.55）。</span>
+              <span data-en>tier1-eurusd-filter-v2 + daily UTC cap constrain API usage while Gemini 4 skips 142/233 noisy macro releases—cutting MaxDD from 12.74R to 4.37R.</span>
             </p>
           </div>
         </div>
 
         <div class="bento-card bento-6">
           <div>
-            <div class="bento-tag"><span data-zh>外汇日历感知</span><span data-en>FX Market-Hours Aware</span></div>
+            <div class="bento-tag"><span data-zh>时段与休市日历门控</span><span data-en>Session &amp; Rollover Guards</span></div>
             <h3>
-              <span data-zh>周末休市自动休眠与优雅退出</span>
-              <span data-en>Weekend auto-sleep &amp; SIGTERM drain</span>
+              <span data-zh>美盘 FOMC 打通与 16:55 NY 日结</span>
+              <span data-en>FOMC Window Recovery &amp; 16:55 NY Flatten</span>
             </h3>
             <p>
-              <span data-zh>自动识别纽约时间周五 17:00 至周日 17:00 休市窗口（自适应夏令时），并在系统重启时优雅排空在途持仓。</span>
-              <span data-en>Automatically pauses news intake during NY Friday 17:00 → Sunday 17:00 market closure and drains open positions cleanly on SIGTERM.</span>
+              <span data-zh>自适应夏令时识别伦敦/美盘流动窗口与周末休市；v3 架构修复 14:00 NY FOMC 时段拦截（贡献 69%–82% 宏观利润）并严守收盘前 2h 禁入。</span>
+              <span data-en>DST-aware session classification pauses weekend closures &amp; 16:55–17:15 NY rollovers while M1 restores 14:00 NY FOMC releases safely inside the 14:55 NY cutoff.</span>
             </p>
           </div>
         </div>
@@ -632,31 +636,31 @@
     <div class="container">
       <div class="section-header">
         <h2>
-          <span data-zh>诚实、严谨的工程验证边界</span>
-          <span data-en>Rigorous verification. Honest boundaries.</span>
+          <span data-zh>2 年实测证据与严格验证边界</span>
+          <span data-en>2-Year Empirical Proof &amp; Strict Boundaries</span>
         </h2>
         <p>
-          <span data-zh>严格区分离线单元测试、真实窗口观测与待验收项，绝不将模拟账本包装为实盘收益承诺。</span>
-          <span data-en>Strictly separates offline tests, recorded live Shadow observations, and pending forward acceptance.</span>
+          <span data-zh>基于 Pepperstone 真实 M5 与去时间泄露盲测审计；同时公开被证伪品种（BTC/原油/白银），绝不做虚假包装。</span>
+          <span data-en>Audited on real Pepperstone M5 bars and date-redacted LLM runs—reporting eliminated assets alongside verified winners.</span>
         </p>
       </div>
 
       <div class="metrics">
         <div class="metric-box">
-          <div class="metric-val">360</div>
-          <div class="metric-label"><span data-zh>全量自动化测试 100% 通过</span><span data-en">Automated tests passing</span></div>
+          <div class="metric-val">188</div>
+          <div class="metric-label"><span data-zh>全量自动化测试 100% 通过 (pytest + mypy + ruff)</span><span data-en>Automated tests passing (pytest + mypy + ruff)</span></div>
         </div>
         <div class="metric-box">
-          <div class="metric-val">2,240s</div>
-          <div class="metric-label"><span data-zh>单次不间断真实报价守护窗口</span><span data-en">Uninterrupted live Shadow window</span></div>
+          <div class="metric-val">1.04M</div>
+          <div class="metric-label"><span data-zh>2 年 7 品种真实 Pepperstone M5 K 线</span><span data-en>2yr Pepperstone M5 bars across 7 assets</span></div>
         </div>
         <div class="metric-box">
-          <div class="metric-val">10,761</div>
-          <div class="metric-label"><span data-zh>连续持仓风控巡检零盲区</span><span data-en">Continuous protection checks</span></div>
+          <div class="metric-val">233/233</div>
+          <div class="metric-label"><span data-zh>Gemini 4 去泄露盲测 (PF 1.55 / 回撤 -66%)</span><span data-en>Date-redacted Gemini 4 blind evals (PF 1.55)</span></div>
         </div>
         <div class="metric-box">
           <div class="metric-val">0</div>
-          <div class="metric-label"><span data-zh>实盘资金暴露风险（纯模拟锁定）</span><span data-en">Live-money exposure (Demo-locked)</span></div>
+          <div class="metric-label"><span data-zh>实盘资金暴露风险 (!Account.IsLive 锁死)</span><span data-en>Live-money exposure (!Account.IsLive locked)</span></div>
         </div>
       </div>
     </div>
@@ -666,12 +670,12 @@
     <div class="container">
       <div class="section-header">
         <h2>
-          <span data-zh>即刻开始探索</span>
-          <span data-en>Start in seconds</span>
+          <span data-zh>即刻本地验证或查阅看板</span>
+          <span data-en>Verify Locally in Seconds</span>
         </h2>
         <p>
-          <span data-zh>本地离线体验无需任何 API 密钥；云端部署提供一键 Ubuntu 初始化脚本。</span>
-          <span data-en>Run offline demos locally without API keys, or provision a 24×5 Ubuntu cloud runner in one script.</span>
+          <span data-zh>全部 188 项离线测试与静态检查无需任何券商凭证或 API 密钥；云端部署见 Ubuntu + Docker 手册。</span>
+          <span data-en>All 188 tests run offline with zero API keys or broker credentials; cloud deployment runs headless on Ubuntu + Docker.</span>
         </p>
       </div>
 
@@ -679,23 +683,23 @@
         <div class="terminal-dots">
           <span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span>
         </div>
-<pre><span class="cmd-comment"># 1. Install locally (Python 3.11+)</span>
-<span class="cmd-prompt">$ </span>python3 -m venv .venv &amp;&amp; source .venv/bin/activate
-<span class="cmd-prompt">$ </span>pip install -e '.[dev]'
+<pre><span class="cmd-comment"># 1. Install locally &amp; run full CI gate (Python 3.11+)</span>
+<span class="cmd-prompt">$ </span>python3 -m venv .venv &amp;&amp; source .venv/bin/activate &amp;&amp; pip install -e '.[dev]'
+<span class="cmd-prompt">$ </span>ruff check . &amp;&amp; mypy src &amp;&amp; pytest -q
 
-<span class="cmd-comment"># 2. Inspect upcoming EUR &amp; USD macro windows (Beijing Time + UTC)</span>
-<span class="cmd-prompt">$ </span>eventlens observe schedule --hours 36
+<span class="cmd-comment"># 2. Inspect Auto-Evolution arena &amp; local 4-tab bilingual dashboard</span>
+<span class="cmd-prompt">$ </span>eventlens-shadow evolve-tick --no-call-model
+<span class="cmd-prompt">$ </span>eventlens-shadow dashboard
 
-<span class="cmd-comment"># 3. Provision 24x5 unattended Ubuntu 24.04 cloud service (GCP e2-small)</span>
-<span class="cmd-prompt">$ </span>sudo bash deploy/gcp/setup_ubuntu.sh
-<span class="cmd-prompt">$ </span>sudo systemctl enable --now eventlens-shadow</pre>
+<span class="cmd-comment"># 3. Unattended 24x5 Ubuntu 24.04 + Docker cloud deployment</span>
+<span class="cmd-prompt">$ </span>cat docs/cloud-24x5-deployment.md</pre>
       </div>
     </div>
   </section>
 
   <footer>
-    <span data-zh>EventLens · 日内宏观事件驱动研究系统 · 仅限 Shadow 影子账本与 cTrader Demo 模拟环境使用</span>
-    <span data-en>EventLens · Intraday Macro Event Research System · Strictly Shadow &amp; cTrader Demo Only</span>
+    <span data-zh>EventLens · 多品种事件与结构化交易研究系统 · 当前严格锁定 Shadow 与 cTrader Demo 模拟环境</span>
+    <span data-en>EventLens · Multi-Asset Event &amp; Structural Trading Research · Strictly Shadow &amp; cTrader Demo Locked</span>
   </footer>
 
   <script>

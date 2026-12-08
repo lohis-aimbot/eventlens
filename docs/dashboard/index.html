@@ -834,7 +834,62 @@
       .search-wrap { max-width: none; }
       .cl-canvas { height: 320px; }
       .cl-summary { padding: 11px 12px; gap: 8px; }
+      .seg-control { flex-wrap: wrap; }
+      .v3-ladder-steps { grid-template-columns: 1fr; }
     }
+
+    /* v3 Multi-Asset & Capital Ladder Workbench */
+    .v3-hero {
+      padding: 16px 18px;
+      display: flex; flex-direction: column; gap: 13px;
+      background: linear-gradient(155deg, var(--surface) 0%, var(--surface-2) 100%);
+    }
+    .v3-head-row {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap;
+    }
+    .v3-links { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .v3-ladder-steps {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    }
+    .v3-tier {
+      padding: 11px 13px; border-radius: var(--r-md);
+      background: var(--surface); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .v3-tier.active {
+      border-color: var(--accent-border);
+      box-shadow: 0 0 0 1px var(--accent-soft);
+    }
+    .v3-tier.unlocked { border-color: var(--green-border); }
+    .v3-tier-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .v3-tier-name { font-size: 12px; font-weight: 700; color: var(--ink-1); }
+    .v3-tier-range { font-size: 11.5px; font-weight: 700; color: var(--ink-3); }
+    .v3-tier-desc { font-size: 12px; color: var(--ink-2); line-height: 1.48; }
+    .v3-alert {
+      padding: 10px 13px; border-radius: var(--r-md);
+      background: var(--amber-soft); border: 1px solid var(--amber-border);
+      font-size: 12px; color: var(--ink-1); line-height: 1.5;
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .v3-progress-row {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 10px 12px; border-radius: var(--r-md);
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .v3-progress-meta {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2);
+    }
+    .v3-split-2 {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+    }
+    @media (max-width: 980px) {
+      .v3-split-2 { grid-template-columns: 1fr; }
+    }
+    .v3-mini-note { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
   </style>
 </head>
 <body>
@@ -861,6 +916,10 @@
         <button class="seg-btn" id="tabBtnChartLab" type="button">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5v14"/><rect x="7" y="8" width="4" height="7" rx="1"/><path d="M17 3v18"/><rect x="15" y="9" width="4" height="6" rx="1"/></svg>
           <span data-i18n="tabChartLab">K 线标注台</span>
+        </button>
+        <button class="seg-btn" id="tabBtnV3Lab" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18"/><path d="M6 16v-4h4v4"/><path d="M11 16V9h4v7"/><path d="M16 16V5h4v11"/></svg>
+          <span data-i18n="tabV3Lab">v3 多品种与阶梯</span>
         </button>
       </div>
 
@@ -1182,6 +1241,96 @@
       </div>
     </section>
 
+    <!-- TAB 4: Blueprint v3 Multi-Asset & 3-Phase Capital Ladder -->
+    <section id="viewV3Lab" hidden style="display:flex;flex-direction:column;gap:14px;">
+      <section class="card v3-hero" id="v3LadderCard">
+        <div class="v3-head-row">
+          <div>
+            <div class="panel-title" id="v3HeroTitle">Blueprint v3 · 多品种引擎与小资金三段阶梯</div>
+            <div class="panel-sub" id="v3HeroSub">—</div>
+          </div>
+          <div class="v3-links" id="v3DocLinks">
+            <a class="link-btn" href="../blueprint-v3-multi-asset_CN.md" target="_blank" rel="noopener" data-i18n="v3LinkBpCn">Blueprint v3 (中文)</a>
+            <a class="link-btn" href="../blueprint-v3-multi-asset.md" target="_blank" rel="noopener" data-i18n="v3LinkBpEn">Blueprint v3 (EN)</a>
+            <a class="link-btn" href="../research/2026-12-multi-asset-small-account-benchmark.md" target="_blank" rel="noopener" data-i18n="v3LinkReport">2 年压测报告</a>
+          </div>
+        </div>
+        <div class="v3-progress-row tnum" id="v3LadderProgress"></div>
+        <div class="v3-ladder-steps" id="v3PhasePills"></div>
+        <div class="v3-alert" id="v3FomcAlert"></div>
+      </section>
+
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title" data-i18n="v3AuditTitle">7 品种 + 白银合约与小资金适应性审计（1.04M 根 M5）</div>
+            <div class="panel-sub" data-i18n="v3AuditSub">基于 Pepperstone Demo 只读实测规格：最小手数、强平保证金、点差滑点 / ATR 比率与 1.5x ATR 最小止损金额</div>
+          </div>
+          <span class="pill tnum" id="v3BarCountBadge">—</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="v3AuditHead"></thead>
+            <tbody id="v3AuditBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="v3-split-2">
+        <section class="card panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title" data-i18n="v3GemTitle">EUR/USD Gemini 4 日期脱敏盲测（233 事件 · 0 API 错误）</div>
+              <div class="panel-sub" data-i18n="v3GemSub">双边扣 0.70 点成本对比：纯机械基线 vs Gemini 4 筛选 vs SKIP 反事实</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead id="v3Gem4Head"></thead>
+              <tbody id="v3Gem4Body"></tbody>
+            </table>
+          </div>
+          <div class="v3-mini-note" id="v3Gem4Footnote" style="margin-top:10px;">—</div>
+        </section>
+
+        <section class="card panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title" data-i18n="v3ChampTitle">2 年多品种冠军榜与正交相关性（2025–2026 双年为正）</div>
+              <div class="panel-sub" data-i18n="v3ChampSub">五条正交引擎日收益相关性 max |corr| ≤ 0.084；BTCUSD / SpotCrude 已淘汰</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead id="v3ChampHead"></thead>
+              <tbody id="v3ChampBody"></tbody>
+            </table>
+          </div>
+          <div class="v3-mini-note" id="v3ChampFootnote" style="margin-top:10px;">—</div>
+        </section>
+      </div>
+
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title" data-i18n="v3SimTitle">$125 实盘冷启动与 $163.82 Demo 离散手数压测</div>
+            <div class="panel-sub" id="v3SimSub">对比无阶梯盲目开黄金、Phase 1 宏微底座与 $220 金阶梯解锁轨迹</div>
+          </div>
+          <div class="filter-group" id="v3SimFilters">
+            <button class="filter-pill active" data-sim="cold26" type="button" data-i18n="v3SimCold26">2026 高波动 $125 冷启动</button>
+            <button class="filter-pill" data-sim="full2yr" type="button" data-i18n="v3SimFull2yr">2 年完整 $125→$220 阶梯</button>
+            <button class="filter-pill" data-sim="mc163" type="button" data-i18n="v3SimMc163">$163.82 离散手数 + 1 年 MC</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="v3SimHead"></thead>
+            <tbody id="v3SimBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
     <div class="footer-note" id="footerNote">—</div>
   </main>
 
@@ -1189,6 +1338,7 @@
     (function () {
       const REMOTE_SNAPSHOT_URL = "https://raw.githubusercontent.com/lohis-aimbot/eventlens/dashboard-live/snapshot.json";
       const REMOTE_CHART_LAB_URL = "https://raw.githubusercontent.com/lohis-aimbot/eventlens/dashboard-live/chart-lab.json";
+      const REMOTE_V3_BENCH_URL = "https://raw.githubusercontent.com/lohis-aimbot/eventlens/main/docs/research/2026-12-multi-asset-small-account-benchmark.json";
       const BOSS_LABELS_KEY = "eventlens_chart_lab_labels_v1";
 
       function loadBossLabels() {
@@ -1357,6 +1507,21 @@
           clNoNews: "所选 K 线前后 ±60 分钟内暂无记录新闻。",
           clFrontRunTag: "⚠ 到达前异动",
           clOosLabel: "70% / 30% 盲测分界",
+          tabV3Lab: "v3 多品种与阶梯",
+          v3LinkBpCn: "Blueprint v3 (中文)",
+          v3LinkBpEn: "Blueprint v3 (EN)",
+          v3LinkReport: "2 年压测报告",
+          v3AuditTitle: "7 品种 + 白银合约与小资金适应性审计（1.04M 根 M5）",
+          v3AuditSub: "基于 Pepperstone Demo 只读实测规格：最小手数、强平保证金、点差滑点 / ATR 比率与 1.5x ATR 最小止损金额",
+          v3GemTitle: "EUR/USD Gemini 4 日期脱敏盲测（233 事件 · 0 API 错误）",
+          v3GemSub: "双边扣 0.70 点成本对比：纯机械基线 vs Gemini 4 筛选 vs SKIP 反事实",
+          v3ChampTitle: "2 年多品种冠军榜与正交相关性（2025–2026 双年为正）",
+          v3ChampSub: "五条正交引擎日收益相关性 max |corr| ≤ 0.084；BTCUSD / SpotCrude 已淘汰",
+          v3SimTitle: "$125 实盘冷启动与 $163.82 Demo 离散手数压测",
+          v3SimSub: "对比无阶梯盲目开黄金、Phase 1 宏微底座与 $220 金阶梯解锁轨迹",
+          v3SimCold26: "2026 高波动 $125 冷启动",
+          v3SimFull2yr: "2 年完整 $125→$220 阶梯",
+          v3SimMc163: "$163.82 离散手数 + 1 年 MC",
         },
         en: {
           pageTitle: "EventLens · Live Quant Intelligence & Daily Ledger",
@@ -1513,6 +1678,21 @@
           clNoNews: "No attributed macro wires within ±60m of this candle.",
           clFrontRunTag: "⚠ Pre-Arrival Move",
           clOosLabel: "70% / 30% OOS Split",
+          tabV3Lab: "v3 Lab & Ladder",
+          v3LinkBpCn: "Blueprint v3 (ZH)",
+          v3LinkBpEn: "Blueprint v3 (EN)",
+          v3LinkReport: "2-Yr Benchmark",
+          v3AuditTitle: "7-Asset + XAGUSD Small-Account Audit (1.04M M5 Bars)",
+          v3AuditSub: "Pepperstone Demo contract specs: min lot, min margin, spread/ATR drag & min 1.5x ATR stop USD",
+          v3GemTitle: "EUR/USD Gemini 4 Blind Eval (233 Events · 0 API Errors)",
+          v3GemSub: "After 0.70p round-trip cost: Pure mechanical vs Gemini 4 agree vs SKIP counterfactual",
+          v3ChampTitle: "2-Yr Multi-Asset Championship (2025–2026 Dual-Year Positive)",
+          v3ChampSub: "Orthogonal daily-R correlation max |corr| <= 0.084; BTCUSD & SpotCrude eliminated",
+          v3SimTitle: "$125 Live Cold-Start & $163.82 Demo Margin-Clamped Sims",
+          v3SimSub: "Naive Solo XAU skip trap vs Phase 1 Macro Base vs $220 Gold Ladder trajectory",
+          v3SimCold26: "2026 High-Vol $125 Cold-Start",
+          v3SimFull2yr: "2-Yr $125→$220 Ladder",
+          v3SimMc163: "$163.82 Clamped + 1-Yr MC",
         },
       };
 
@@ -1557,6 +1737,9 @@
         bossLabels: loadBossLabels(),
         clChart: null,
         clSeries: null,
+        v3Bench: null,
+        v3BenchErr: null,
+        v3SimMode: "cold26",
       };
 
       const el = (id) => document.getElementById(id);
@@ -1673,6 +1856,7 @@
         applyStaticI18n();
         if (state.snapshot) renderAll(state.snapshot);
         if (state.chartLab) renderChartLab(false);
+        renderV3Lab();
       });
 
       el("langEnBtn").addEventListener("click", () => {
@@ -1681,6 +1865,7 @@
         applyStaticI18n();
         if (state.snapshot) renderAll(state.snapshot);
         if (state.chartLab) renderChartLab(false);
+        renderV3Lab();
       });
 
       el("themeBtn").addEventListener("click", () => {
@@ -1688,17 +1873,372 @@
         applyTheme();
       });
 
+      function v3Esc(v) {
+        return String(v == null ? "" : v)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      async function fetchV3Bench() {
+        if (state.v3Bench) {
+          renderV3Lab();
+          return;
+        }
+        const candidates = [
+          "../research/2026-12-multi-asset-small-account-benchmark.json",
+          REMOTE_V3_BENCH_URL,
+        ];
+        for (const url of candidates) {
+          try {
+            const sep = url.includes("?") ? "&" : "?";
+            const res = await fetch(`${url}${sep}t=${Date.now()}`, { cache: "no-store" });
+            if (!res.ok) continue;
+            const data = await res.json();
+            if (data && data.small_account_contract_audit) {
+              state.v3Bench = data;
+              state.v3BenchErr = null;
+              renderV3Lab();
+              return;
+            }
+          } catch (_) {
+            // Try fallback endpoint.
+          }
+        }
+        state.v3BenchErr = state.lang === "zh"
+          ? "暂未加载到 2026-12 多品种基准 JSON，请确认网络或静态路径。"
+          : "Unable to load 2026-12 multi-asset benchmark JSON.";
+        renderV3Lab();
+      }
+
+      function renderV3Lab() {
+        const isZh = state.lang === "zh";
+        const b = state.v3Bench;
+        const snapEq = Number(state.snapshot && state.snapshot.account && state.snapshot.account.equity_usd);
+        const refEq = b && b.small_account_contract_audit
+          ? Number(b.small_account_contract_audit.reference_demo_equity_usd || 163.82)
+          : 163.82;
+        const eq = Number.isFinite(snapEq) && snapEq > 0 ? snapEq : refEq;
+        const eqSource = Number.isFinite(snapEq) && snapEq > 0
+          ? (isZh ? "来自实时 Demo 快照" : "Live Demo Snapshot")
+          : (isZh ? "基准参考 Demo 净值" : "Benchmark Demo Reference");
+        const isLiveAccount = Boolean(state.snapshot && state.snapshot.account && state.snapshot.account.is_live);
+
+        const activePhase = eq < 220 ? 1 : (eq < 400 ? 2 : 3);
+        const toGold = Math.max(0, 220 - eq);
+        const pct220 = Math.max(0, Math.min(100, (eq / 220) * 100));
+        const pct400 = Math.max(0, Math.min(100, (eq / 400) * 100));
+
+        el("v3HeroTitle").textContent = isZh
+          ? "Blueprint v3 · 多品种正交引擎与小资金三段阶梯"
+          : "Blueprint v3 · Multi-Asset Orthogonal Engines & 3-Phase Capital Ladder";
+        el("v3HeroSub").textContent = isZh
+          ? `双轨策略演进：$160 实测 Demo → $125 实盘启动预算（硬锁 !Account.IsLive · 7 品种 1.04M 根 M5）`
+          : `Dual-track evolution: $160 Demo → $125 Live budget (Hard lock !Account.IsLive · 7 assets, 1.04M M5 bars)`;
+
+        el("v3LadderProgress").innerHTML = `
+          <div class="v3-progress-meta">
+            <span>
+              <strong>${isZh ? "当前净值" : "Current Equity"}:</strong>
+              $${eq.toFixed(2)} USD
+              <span class="pill blue" style="margin-left:6px;">${v3Esc(eqSource)}</span>
+              <span class="pill ${isLiveAccount ? "red" : "green"}" style="margin-left:4px;">${isLiveAccount ? "LIVE ACCOUNT" : "DEMO (!Account.IsLive)"}</span>
+            </span>
+            <span>
+              <strong>${isZh ? "当前阶段" : "Active Phase"}:</strong>
+              Phase ${activePhase} ·
+              ${toGold > 0
+                ? (isZh ? `距 Phase 2 解锁黄金 ($220) 差 $${toGold.toFixed(2)}` : `$${toGold.toFixed(2)} to Phase 2 Gold ($220)`)
+                : (isZh ? "已解锁 Phase 2 XAUUSD 15m ORB" : "Phase 2 XAUUSD 15m ORB Unlocked")}
+            </span>
+          </div>
+          <div class="progress-track" title="${pct220.toFixed(1)}% to $220 / ${pct400.toFixed(1)}% to $400">
+            <div class="progress-fill" style="width:${pct220.toFixed(1)}%;background:linear-gradient(90deg,var(--accent),var(--green));"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-4);">
+            <span>$125 ${isZh ? "冷启动下限" : "Live Start"}</span>
+            <span>$220 ${isZh ? `Phase 2 黄金解锁 (${pct220.toFixed(0)}%)` : `Phase 2 Gold Unlock (${pct220.toFixed(0)}%)`}</span>
+            <span>$400 ${isZh ? `Phase 3 金字塔扩仓 (${pct400.toFixed(0)}%)` : `Phase 3 Pyramid Scale (${pct400.toFixed(0)}%)`}</span>
+          </div>
+        `;
+
+        const phases = [
+          {
+            id: 1,
+            range: "$125 – $220",
+            title: isZh ? "Phase 1 · 宏微底座（禁开 XAUUSD）" : "Phase 1 · Macro Base (XAUUSD Locked)",
+            desc: isZh
+              ? "NAS100 Macro ORB / PB + USDJPY Macro PB + EURUSD Gemini 4 宏观事件。绕开 XAUUSD min_vol=1.0 离散停损陷阱（2026 中位 SL $11.14 / P75 $13.67）。"
+              : "NAS100 Macro ORB/PB + USDJPY Macro PB + EURUSD Gemini 4. Avoids XAUUSD 1.0oz discrete SL trap ($11.14 median / $13.67 P75 SL in 2026).",
+          },
+          {
+            id: 2,
+            range: "$220 – $400",
+            title: isZh ? "Phase 2 · 解锁 XAUUSD 主发动机" : "Phase 2 · Unlock XAUUSD Main Engine",
+            desc: isZh
+              ? "净值 ≥ $220 且前 50 笔连贯时解锁 XAUUSD NY 15m ORB (Full10E_Split) —— 2 年实测 165 笔/年 · 3 个月滚存样本中位数 2.8x。"
+              : "Equity >= $220 unlocks XAUUSD NY 15m ORB (Full10E_Split): 165 trades/yr (2yr PASS: +73.9R PyR / +41.1R Full10E) with 5% capped tail risk.",
+          },
+          {
+            id: 3,
+            range: "$400+",
+            title: isZh ? "Phase 3 · 全正交复利金字塔" : "Phase 3 · Orthogonal Pyramid Compounding",
+            desc: isZh
+              ? "开启 XAUUSD 15m ORB Full20E_Pyr + USDJPY 20E_Pyr + NAS100 Multi-Engine，单笔风险降档至 3%–4% 保持离散手数低破产概率。"
+              : "Activates XAUUSD Full20E_Pyr + USDJPY 20E_Pyr + NAS100 multi-engine; steps per-trade risk down to 3%–4% to compound smoothly.",
+          },
+        ];
+        el("v3PhasePills").innerHTML = phases.map((p) => {
+          const isActive = activePhase === p.id;
+          const isUnlocked = activePhase > p.id;
+          const cls = isActive ? "v3-tier active" : (isUnlocked ? "v3-tier unlocked" : "v3-tier");
+          const badge = isActive
+            ? `<span class="pill blue">${isZh ? "当前阶段" : "ACTIVE"}</span>`
+            : (isUnlocked ? `<span class="pill green">${isZh ? "已超越" : "PASSED"}</span>` : `<span class="pill">${isZh ? "待解锁" : "LOCKED"}</span>`);
+          return `
+            <div class="${cls}">
+              <div class="v3-tier-top">
+                <span class="v3-tier-name">${v3Esc(p.title)}</span>
+                ${badge}
+              </div>
+              <div class="v3-tier-range tnum">${v3Esc(p.range)}</div>
+              <div class="v3-tier-desc">${v3Esc(p.desc)}</div>
+            </div>
+          `;
+        }).join("");
+
+        const fomc = b && b.eurusd_gemini4_blind_233 && b.eurusd_gemini4_blind_233.live_risk_py_fomc_session_bug;
+        const propBlocked = fomc && fomc.blocked_profit_r && fomc.blocked_profit_r["ATR1.5+PropTrail"];
+        const fullBlocked = fomc && fomc.blocked_profit_r && fomc.blocked_profit_r["ATR1.5+QM_Full10E"];
+        el("v3FomcAlert").innerHTML = `
+          <div>
+            <strong>${isZh ? "实盘风控 Bug 追踪 (Milestone M1 待修复)" : "Tracked Live Risk Bug (Milestone M1 Fix)"}:</strong>
+            ${isZh
+              ? `<code>src/eventlens/trading/risk.py</code> 中的 <code>late_ny</code> 会话门控当前拦截了全部 7/7 笔 FOMC 核心行情单，导致白白丢失 ${propBlocked ? `+${propBlocked.blocked_r.toFixed(2)}R / +${propBlocked.total_r.toFixed(2)}R` : "+5.28R/+5.43R"}（PropTrail）及 ${fullBlocked ? `+${fullBlocked.blocked_r.toFixed(2)}R (${fullBlocked.share_pct}% 净收益)` : "+6.70R (68.7% 净收益)"}。`
+              : `<code>src/eventlens/trading/risk.py</code> blocks <code>late_ny</code> and suppresses 7/7 FOMC trades — dropping ${propBlocked ? `+${propBlocked.blocked_r.toFixed(2)}R / +${propBlocked.total_r.toFixed(2)}R` : "+5.28R/+5.43R"} (PropTrail) and ${fullBlocked ? `+${fullBlocked.blocked_r.toFixed(2)}R (${fullBlocked.share_pct}% of net R)` : "+6.70R (68.7% of net R)"}.`}
+          </div>
+          <span class="pill amber">${isZh ? "追踪中 · M1 白名单修复" : "TRACKED · M1 FOMC WHITELIST"}</span>
+        `;
+
+        if (!b) {
+          el("v3AuditBody").innerHTML = `<tr><td colspan="7" class="empty-state">${v3Esc(state.v3BenchErr || (isZh ? "正在加载 2026-12 多品种基准数据…" : "Loading 2026-12 benchmark JSON…"))}</td></tr>`;
+          el("v3Gem4Body").innerHTML = `<tr><td colspan="6" class="empty-state">—</td></tr>`;
+          el("v3ChampBody").innerHTML = `<tr><td colspan="7" class="empty-state">—</td></tr>`;
+          el("v3SimBody").innerHTML = `<tr><td colspan="6" class="empty-state">—</td></tr>`;
+          return;
+        }
+
+        const totalBars = b.data_provenance && b.data_provenance.total_m5_bars
+          ? Number(b.data_provenance.total_m5_bars).toLocaleString()
+          : "1,043,423";
+        el("v3BarCountBadge").textContent = `${totalBars} M5 Bars`;
+
+        // Table 1: 7-asset + XAGUSD small-account contract audit
+        const statusMap = {
+          tier1_eligible: { zh: "Phase 1 就绪", en: "Phase 1 Ready", cls: "green" },
+          tier2_capital_ladder_220_plus: { zh: "Phase 2 ($220+ 解锁)", en: "Phase 2 ($220+)", cls: "amber" },
+          tier1_eligible_requires_margin_clamp: { zh: "Phase 1 (需 Margin Clamp)", en: "Phase 1 (Margin Clamp)", cls: "green" },
+          tier1_baseline: { zh: "Phase 1 基线", en: "Phase 1 Baseline", cls: "blue" },
+          secondary_high_friction: { zh: "次选 (高成本)", en: "Secondary (High Cost)", cls: "" },
+          eliminated_negative_expectancy: { zh: "已淘汰 (正期待值为负)", en: "Eliminated (Neg Exp)", cls: "red" },
+          eliminated_high_friction_negative_expectancy: { zh: "已淘汰 (30.4% 磨损)", en: "Eliminated (30.4% Drag)", cls: "red" },
+          disqualified_margin_exceeds_small_account: { zh: "淘汰 (保证金超限 68.8%)", en: "Disqualified (68.8% Margin)", cls: "red" },
+        };
+        el("v3AuditHead").innerHTML = `<tr>
+          <th>${isZh ? "品种" : "Symbol"}</th>
+          <th>${isZh ? "v3 分级" : "v3 Tier"}</th>
+          <th>${isZh ? "最小手数" : "Min Vol"}</th>
+          <th>${isZh ? "最低保证金" : "Min Margin"}</th>
+          <th>Cost / ATR</th>
+          <th>${isZh ? "最小 1.5x ATR 止损" : "Min 1.5x ATR SL"}</th>
+          <th>${isZh ? "实测 M5 根数" : "M5 Bars"}</th>
+        </tr>`;
+        const instObj = (b.small_account_contract_audit && b.small_account_contract_audit.instruments) || {};
+        const barsBySym = (b.data_provenance && b.data_provenance.bars_by_symbol) || {};
+        const symOrder = ["NAS100", "XAUUSD", "USDJPY", "EURUSD", "GBPJPY", "BTCUSD", "SpotCrude", "XAGUSD"];
+        el("v3AuditBody").innerHTML = symOrder.filter((s) => instObj[s]).map((sym) => {
+          const d = instObj[sym];
+          const st = statusMap[d.status] || { zh: d.status, en: d.status, cls: "" };
+          const bars = barsBySym[sym] && barsBySym[sym].total ? Number(barsBySym[sym].total).toLocaleString() : "Spec Only";
+          const minSlText = d.min_1_5x_atr_sl_usd != null
+            ? `$${Number(d.min_1_5x_atr_sl_usd).toFixed(2)} (${d.min_sl_pct_of_163_82}%)`
+            : `${d.min_margin_pct_of_163_82 || "—"}% Margin`;
+          const costAtrText = d.cost_to_atr_pct != null ? `${Number(d.cost_to_atr_pct).toFixed(1)}%` : "—";
+          return `<tr>
+            <td class="tnum"><strong>${v3Esc(sym)}</strong></td>
+            <td><span class="pill ${st.cls}">${v3Esc(isZh ? st.zh : st.en)}</span></td>
+            <td class="tnum">${v3Esc(d.min_volume)}</td>
+            <td class="tnum">$${Number(d.min_margin_usd).toFixed(2)}</td>
+            <td class="tnum">${v3Esc(costAtrText)}</td>
+            <td class="tnum">${v3Esc(minSlText)}</td>
+            <td class="tnum">${v3Esc(bars)}</td>
+          </tr>`;
+        }).join("");
+
+        // Table 2: EURUSD Gemini 4 blind eval
+        const gem = b.eurusd_gemini4_blind_233 || {};
+        el("v3Gem4Head").innerHTML = `<tr>
+          <th>${isZh ? "模式 / 出场" : "Cohort / Exit"}</th>
+          <th>N</th>
+          <th>WR%</th>
+          <th>Net R</th>
+          <th>PF</th>
+          <th>MaxDD / MC</th>
+        </tr>`;
+        const gemRows = [];
+        const mech = gem.pure_mechanical_pullback || {};
+        const agree = gem.gemini4_tape_agree_pullback_all_sessions || {};
+        const skipped = gem.gemini4_skipped_counterfactual || {};
+        Object.keys(agree).forEach((k) => {
+          const r = agree[k];
+          const m = mech[k];
+          gemRows.push({
+            label: `Gemini 4 · ${k}`,
+            cls: r.net_r > 0 ? "green" : "red",
+            n: r.n,
+            wr: `${r.wr_pct}%`,
+            net: `${r.net_r >= 0 ? "+" : ""}${r.net_r.toFixed(2)}R`,
+            pf: r.pf.toFixed(2),
+            dd: `${r.dd_r}R / ${r.mc_p_lt140_pct != null ? `Ru<140: ${r.mc_p_lt140_pct}%` : "—"}`,
+          });
+          if (m && k === "Fixed14p+v5.1") {
+            gemRows.unshift({
+              label: isZh ? `纯机械对照 · ${k}` : `Pure Mech · ${k}`,
+              cls: "red",
+              n: m.n,
+              wr: `${m.wr_pct}%`,
+              net: `${m.net_r >= 0 ? "+" : ""}${m.net_r.toFixed(2)}R`,
+              pf: m.pf.toFixed(2),
+              dd: `${m.dd_r}R / Ru<140: ${m.mc_p_lt140_pct}%`,
+            });
+          }
+        });
+        if (skipped["ATR1.5+QM_Full10E"]) {
+          const sk = skipped["ATR1.5+QM_Full10E"];
+          gemRows.push({
+            label: isZh ? "Gemini SKIP 反事实 · Full10E" : "Gemini SKIP Counterfactual · Full10E",
+            cls: "amber",
+            n: sk.n,
+            wr: `${sk.wr_pct}%`,
+            net: `+${sk.net_r.toFixed(2)}R`,
+            pf: sk.pf.toFixed(2),
+            dd: `${sk.dd_r}R (${sk.max_consec_losses} Consec Loss)`,
+          });
+        }
+        el("v3Gem4Body").innerHTML = gemRows.map((row) => `<tr>
+          <td><span class="pill ${row.cls}">${v3Esc(row.label)}</span></td>
+          <td class="tnum">${row.n}</td>
+          <td class="tnum">${v3Esc(row.wr)}</td>
+          <td class="tnum"><strong>${v3Esc(row.net)}</strong></td>
+          <td class="tnum">${v3Esc(row.pf)}</td>
+          <td class="tnum">${v3Esc(row.dd)}</td>
+        </tr>`).join("");
+        const ac = gem.action_counts || {};
+        el("v3Gem4Footnote").textContent = isZh
+          ? `233 事件动作分布: SKIP=${ac.SKIP || 142}, SHORT=${ac.SHORT || 46}, LONG=${ac.LONG || 45} · 已否决假设: 5m ORB 2026 全负、小样本 ML Top50 反不如 Bot50、连赢加倍拉高破产率。`
+          : `233 Actions: SKIP=${ac.SKIP || 142}, SHORT=${ac.SHORT || 46}, LONG=${ac.LONG || 45} · Falsified: 5m ORB negative in 2026, ML walk-forward overfit, streak doubling increases ruin.`;
+
+        // Table 3: Championship 2yr winners
+        const winners = (b.multi_asset_championship_2yr && b.multi_asset_championship_2yr.winners_dual_year_positive) || [];
+        el("v3ChampHead").innerHTML = `<tr>
+          <th>${isZh ? "品种 / 引擎" : "Symbol / Engine"}</th>
+          <th>${isZh ? "出场底盘" : "Chassis"}</th>
+          <th>N/Yr</th>
+          <th>Net R</th>
+          <th>PF</th>
+          <th>2025 / 2026</th>
+          <th>${isZh ? "状态" : "Status"}</th>
+        </tr>`;
+        el("v3ChampBody").innerHTML = winners.map((w) => {
+          const stCls = w.status === "PASS" ? "green" : "blue";
+          return `<tr>
+            <td><strong>${v3Esc(w.symbol)}</strong> · ${v3Esc(w.engine)}</td>
+            <td class="tnum">${v3Esc(w.chassis)}</td>
+            <td class="tnum">${w.n_per_yr}</td>
+            <td class="tnum"><strong>+${Number(w.net_r).toFixed(1)}R</strong></td>
+            <td class="tnum">${Number(w.pf).toFixed(2)}</td>
+            <td class="tnum">+${Number(w.y25_r).toFixed(1)}R / +${Number(w.y26_r).toFixed(1)}R</td>
+            <td><span class="pill ${stCls}">${v3Esc(w.status)}</span></td>
+          </tr>`;
+        }).join("");
+        const corr = b.daily_r_correlation_matrix || {};
+        const corrLabels = Array.isArray(corr.labels) ? corr.labels.join(" · ") : "";
+        el("v3ChampFootnote").textContent = isZh
+          ? `正交矩阵 (${corrLabels}): 两两相关性仅 -0.084 ~ 0.000；已淘汰 NAS100 15m ORB (-9.6R)、BTCUSD (max PF 0.93)、SpotCrude (max PF 0.91)。`
+          : `Orthogonal Matrix (${corrLabels}): pairwise r = -0.084..0.000. Eliminated: NAS100 15m ORB (-9.6R), BTCUSD (max PF 0.93), SpotCrude (max PF 0.91).`;
+
+        // Table 4: Interactive simulation modes
+        document.querySelectorAll("#v3SimFilters .filter-pill").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.sim === state.v3SimMode);
+        });
+        const sims = b.live_125_cold_start_and_capital_ladder_220 || {};
+        if (state.v3SimMode === "mc163") {
+          const rows = b.discrete_163_82_clamped_2yr_and_1yr_mc || [];
+          el("v3SimHead").innerHTML = `<tr>
+            <th>${isZh ? "组合配置" : "Portfolio Mix"}</th>
+            <th>Risk</th>
+            <th>Exec (N/Yr)</th>
+            <th>2Yr End</th>
+            <th>MaxDD</th>
+            <th>1Yr MC Med / P90</th>
+            <th>P(>=2x) / Bust</th>
+          </tr>`;
+          el("v3SimBody").innerHTML = rows.map((r) => `<tr>
+            <td><strong>${v3Esc(r.name)}</strong></td>
+            <td class="tnum">${r.risk_pct}%</td>
+            <td class="tnum">${r.exec} (${r.n_yr}/yr)</td>
+            <td class="tnum"><strong>$${Number(r.final_usd).toFixed(1)}</strong></td>
+            <td class="tnum">${Number(r.max_dd_pct).toFixed(1)}%</td>
+            <td class="tnum">$${Number(r.mc_med_usd).toFixed(1)} / $${Number(r.mc_p90_usd).toFixed(1)}</td>
+            <td class="tnum">${r.p_2x_pct}% / <span class="pill ${r.p_bust_30_pct > 5 ? "red" : "green"}">${r.p_bust_30_pct}%</span></td>
+          </tr>`).join("");
+        } else {
+          const rows = state.v3SimMode === "cold26"
+            ? (sims["2026_high_vol_cold_start"] || [])
+            : (sims.full_2yr_starting_125_usd || []);
+          el("v3SimHead").innerHTML = `<tr>
+            <th>${isZh ? "策略阶梯方案" : "Ladder Configuration"}</th>
+            <th>Start</th>
+            <th>Exec</th>
+            <th>${isZh ? "黄金执行 / 锁单" : "XAU Exec / Lock"}</th>
+            <th>Final USD</th>
+            <th>Min Valley</th>
+            <th>MaxDD</th>
+          </tr>`;
+          el("v3SimBody").innerHTML = rows.map((r) => {
+            const xauNote = r.xau_exec != null
+              ? `${r.xau_exec} / ${r.xau_locked}`
+              : (r.skip_min_vol != null ? `Skip min_vol=${r.skip_min_vol}` : "—");
+            const gain = r.final_usd >= r.start_usd;
+            return `<tr>
+              <td><strong>${v3Esc(r.name)}</strong></td>
+              <td class="tnum">$${Number(r.start_usd).toFixed(0)}</td>
+              <td class="tnum">${r.exec}</td>
+              <td class="tnum">${v3Esc(xauNote)}</td>
+              <td class="tnum"><span class="pill ${gain ? "green" : "red"}">$${Number(r.final_usd).toFixed(1)}</span></td>
+              <td class="tnum">$${Number(r.min_usd).toFixed(1)}</td>
+              <td class="tnum">${Number(r.max_dd_pct).toFixed(1)}%</td>
+            </tr>`;
+          }).join("");
+        }
+      }
+
       function switchTab(tab) {
         state.activeTab = tab;
         const isDec = tab === "decisions";
         const isRep = tab === "reports";
         const isCl = tab === "chartlab";
+        const isV3 = tab === "v3lab";
         el("viewDecisions").hidden = !isDec;
         el("viewReports").hidden = !isRep;
         el("viewChartLab").hidden = !isCl;
+        el("viewV3Lab").hidden = !isV3;
         el("tabBtnDecisions").classList.toggle("active", isDec);
         el("tabBtnReports").classList.toggle("active", isRep);
         el("tabBtnChartLab").classList.toggle("active", isCl);
+        el("tabBtnV3Lab").classList.toggle("active", isV3);
         if (isRep && state.snapshot) {
           renderCharts(state.snapshot);
         }
@@ -1706,11 +2246,23 @@
           if (!state.chartLab) fetchChartLab();
           else renderChartLab(false);
         }
+        if (isV3) {
+          if (!state.v3Bench) fetchV3Bench();
+          else renderV3Lab();
+        }
       }
 
       el("tabBtnDecisions").addEventListener("click", () => switchTab("decisions"));
       el("tabBtnReports").addEventListener("click", () => switchTab("reports"));
       el("tabBtnChartLab").addEventListener("click", () => switchTab("chartlab"));
+      el("tabBtnV3Lab").addEventListener("click", () => switchTab("v3lab"));
+      document.querySelectorAll("#v3SimFilters .filter-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.v3SimMode = btn.dataset.sim || "cold26";
+          renderV3Lab();
+        });
+      });
+      fetchV3Bench();
 
       el("decFilters").addEventListener("click", (e) => {
         const btn = e.target.closest(".filter-pill");
@@ -1941,6 +2493,7 @@
         renderMainTrades(s);
         renderDecisions(s);
         renderReports(s);
+        renderV3Lab();
       }
 
       function renderEvolution(s) {

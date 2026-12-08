@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Strategy-v5_Auto--Evolution-6366f1?style=flat-square" alt="Strategy v5 + Auto-Evolution" />
+  <img src="https://img.shields.io/badge/Strategy-v5.1_Live_%C2%B7_v3_Ready-6366f1?style=flat-square" alt="Strategy v5.1 Live · v3 Ready" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="Demo-Only Locked" />
 </p>
 
@@ -25,7 +25,7 @@
   <a href="#1-introduction">Introduction</a> ·
   <a href="#2-system-architecture--safety-boundaries">Architecture</a> ·
   <a href="#3-empirical-evaluation--live-telemetry">Empirical Evaluation</a> ·
-  <a href="#4-next-phase-research-blueprint-v2">Blueprint v2</a> ·
+  <a href="#4-multi-asset-small-account-blueprint-v3">Blueprint v3</a> ·
   <a href="#5-live-bilingual-web-dashboard">Web Dashboard</a> ·
   <a href="#6-quickstart--reproducible-verification">Quickstart</a> ·
   <a href="#7-repository-map--documentation">Repository</a>
@@ -104,12 +104,43 @@ flowchart LR
 
 ## 3. Empirical Evaluation & Live Telemetry
 
-EventLens treats **unfiltered forward telemetry** as first-class scientific evidence—both what succeeded in engineering and what failed in strategy expectancy.
+EventLens treats **unfiltered empirical benchmarks and live forward telemetry** as first-class scientific evidence—publishing every verified edge alongside every falsified hypothesis and live production bug.
 
-### Nov 11 – Nov 24, 2026 Live Pepperstone Demo Autopsy (`200 USD / 200x` Razor)
+### Dec 2026 · 2-Year `EUR/USD` Gemini 4 Blind Benchmark (`233/233`, Date-Redacted)
 
-- **Cumulative Result:** Equity moved from **`176.10 USD` → `164.48 USD`** (`-6.6%`, `24.48 USD` above the `140 USD` hard floor); **`6` trades (`0W / 6L`, `0%` win rate)**; net PnL **`-11.62 USD`** (gross `-10.90 USD`, commissions `0.72 USD`), avg `-9.1 pips`.
-- **Pre-Filter Noise Reduction (`v4.1`):** Cut daily LLM calls from **`80/day`** (hitting budget cap) down to **`~24–27/day`** (blocking 48 non-G2/single-stock headlines, 37 rapid revisions, 19 empty deltas, and 17 wraps).
+Across `233` exact-timestamp Fed/FOMC & US Macro releases (`2025-01` → `2026-12`, real Pepperstone `0.70p` round-trip cost, strict single-position non-overlapping execution), `gemini-4-hydrogen` (`thinkingLevel="low"`, `0` API errors, `142 SKIP / 46 SHORT / 45 LONG`) acted as a verified **noise filter & drawdown compressor**—but only after replacing fixed pip targets with dynamic `1.5×ATR` + Qullamaggie exits:
+
+| Strategy & Execution Chassis | Trades (`n`) | Win Rate | Net R | PF | MaxDD (`R`) | MC `P(<$140)` | Key Finding |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **Live Baseline (`v5.1`)**: Pure Mechanical + `Fixed14p+v5.1` | 88 | 56.8% | **`-1.32R`** | 0.97 | 8.44R | 42.0% | Fixed `25p TP / +11->6p` caps winners |
+| **Live Baseline (`v5.1`)**: Gemini 4 Resonant + `Fixed14p+v5.1` | 41 | 58.5% | **`-0.18R`** | 0.99 | 3.94R | 20.0% | LLM filter alone cannot rescue rigid exits |
+| Pure Mechanical + `ATR1.5+QM_Full10E` | 86 | 25.6% | `+11.39R` | 1.29 | **12.74R** | 37.8% | Exposed to macro whipsaws (`L9`) |
+| **Gemini 4 Resonant + `ATR1.5+QM_Split10E`** (`50% @ +1R`) | **40** | **60.0%** | **`+6.72R`** | **1.39** | **3.91R** | **9.3%** | Balanced win-rate + low drawdown (`Fed +4.6R, Mac +2.1R`) |
+| **Gemini 4 Resonant + `ATR1.5+QM_Full10E`** (`M15 10 EMA`) | **40** | 27.5% | **`+9.75R`** | **1.55** | **4.37R** | 17.5% | **`-66%` MaxDD**, highest `PF` (`Fed +5.2R, Mac +4.6R`) |
+| Counterfactual Gemini `SKIP`s (`ATR1.5+QM_Full10E`) | 45 | 24.4% | `+2.73R` | 1.13 | **11.51R (`L14`)** | 35.5% | Confirms rejected events are low-quality churn |
+
+> [!WARNING]
+> **Critical Live Bug Discovered in `risk.py`:** Production [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py#L223-L227) restricts entries to `allowed_entry_sessions=("london", "overlap")` (`<= 12:00 NY`), unintentionally rejecting **100% of `14:00 NY` (`late_ny`) FOMC decisions**—even though `entry_cutoff_minutes_before_close=120` already stops entries safely at `14:55 NY`. Those 7 blocked `late_ny` FOMC trades generated **`+5.54R / +6.72R` (`82%`)** of `QM_Split10E` profit and **`+6.70R / +9.75R` (`69%`)** of `QM_Full10E` profit. Meanwhile, `EUR/USD` `5m-ORB`, `2025 -> 2026` Walk-Forward ML (`bottom 50% > top 50%`), and Anti-Martingale streak doubling were all **falsified** and excluded.
+
+### Dec 2026 · 7-Asset × 9-Engine Small-Account Championship (`1,043,423` Real M5 Bars)
+
+Full machine-readable benchmark & discrete account curves → **[`docs/research/2026-12-multi-asset-small-account-benchmark.md`](docs/research/2026-12-multi-asset-small-account-benchmark.md)**:
+
+| Verdict | Instrument + Engine + Exit | Cost / ATR | Trades (`n/yr`) | 2yr NetR | PF | `2025 NetR` → `2026 NetR` | Daily Corr vs `XAU` |
+|---|---|---:|---:|---:|---:|---|---:|
+| **PASS** | **`XAUUSD` + `NY_15mORB` (`09:30 NY`) + `QM_Full20E_Pyr`** | **`7.8%`** | **319 (`165/yr`)** | **`+73.9R`** | **1.40** | **`+48.7R (171)` → `+25.2R (148)`** | `1.000` |
+| EDGE | `XAUUSD` + `NY_15mORB` + `QM_Full10E` (`WR 54.2%`) | **`7.8%`** | 319 (`165/yr`) | `+41.1R` | 1.27 | `+32.1R (171)` → `+9.1R (148)` | `1.000` |
+| EDGE | **`USDJPY` + `Macro_PB35` + `QM_Full20E_Pyr`** | `16.9%` | 66 (`34/yr`) | **`+52.2R`** | **2.21** | **`+13.5R (20)` → `+38.7R (46)`** | `-0.034` |
+| EDGE | **`NAS100` + `Macro_5mORB` + `QM_Full20E_Pyr`** | **`7.8%`** | 148 (`77/yr`) | `+40.8R` | 1.47 | **`+31.8R (49)` → `+9.0R (99)`** | `-0.004` |
+| EDGE | `NAS100` + `Macro_PB35` + `QM_Full10E` (`WR 59.7%`) | **`7.8%`** | 62 (`32/yr`) | `+15.6R` | **1.60** | `+8.4R (17)` → `+7.2R (45)` | `-0.021` |
+| EDGE | `NAS100` + `Macro_Gem4` + `QM_Full20E_Pyr` | **`7.8%`** | 29 (`15/yr`) | `+22.6R` | **2.42** | `+18.7R (5)` → `+3.9R (24)` | — |
+| FAIL / ELIM | `NAS100 NY_15mORB`, **`BTCUSD`** (all 9), **`SpotCrude`** (`30.4%`), **`XAGUSD`** (`112.74 USD` mgn) | `21–30%` | — | `-1.6R..-16.4R` | `<0.93` | Single/dual-year losses or disqualified | Falsified |
+
+<details>
+<summary><strong>Historical Archive · Nov 11–24, 2026 Live Pepperstone Demo Autopsy (v3.2–v4.1, 6 Trades)</strong></summary>
+
+- **Cumulative Result:** Equity moved from **`176.10 USD` → `164.48 USD`** (`-6.6%`); **`6` trades (`0W / 6L`)**; net PnL **`-11.62 USD`**, MFE capped inside `[+0.2p, +8.5p]`.
+- **Pre-Filter Suppression (`v4.1`):** Cut daily LLM calls from `80/day` down to `~24–27/day`.
 
 | Date | Ver | Side | Trigger & Session | Net Pips / Exit | MFE / MAE | 1h / 4h / 12h Drift | Empirical Root Cause |
 |---|---|---|---|---|---|---|---|
@@ -120,11 +151,8 @@ EventLens treats **unfiltered forward telemetry** as first-class scientific evid
 | `11-19` | `v4.0` | Long | Philly Fed (`6.3` vs `20.0`) | `-14.1p` (`14p` SL) | **`+8.5p`** / `-13.7p` | `+4.0p / -15.6p / -26.2p` | Tier-2 spike faded vs USD trend |
 | `11-24` | `v4.1` | Short | Fed Williams (`23:09Z` Asian) | `-2.0p` (`5h` exit) | `+3.9p` / `-13.0p` | `+1.3p / -2.5p / +4.6p` | Illiquid Asian session |
 
-### Three Scientific & Engineering Takeaways
-
-1. **Payoff-Structure Mismatch:** Maximum Favorable Excursion across all 6 trades stayed inside `[+0.2p, +8.5p]` (zero reached `+10p`), showing `14p SL / 42p TP` brackets were misaligned with actual intraday macro follow-through when lacking `1H/4H/Daily` trend alignment and liquidity-session gating.
-2. **Discovered Singleton `thesis_id` Deadlock:** `max_reviews_per_thesis = 3` (`src/eventlens/runtime.py:181,3607`, wired at `src/eventlens/shadow_cli.py:1672`) counts lifetime reviews per `thesis_id`. Because `v4` mapped all watches onto singleton `MARKET_STATE_WATCH_THESIS_ID = "market-state-watch"` (`src/eventlens/trading/agent.py:35`), `step_reviews()` froze after Nov 16—leaving **42 `v4.1` pullback `watch_condition`s** unreviewed (`0` triggers). Held intentionally for bundled deployment after Stage A validation.
-3. **Disciplined Risk Halt:** Rather than overfitting live stops on a 6-trade sample, `--kill-switch` was engaged on Nov 24 while keeping `24×5` tick (`~377 MB`) and Tier-1 news (`~2.45 GB`) collection online.
+- **Takeaways Shipped into v5/v5.1:** Triggered `--kill-switch` on Nov 24, separated `MARKET_STATE_WATCH` daily NY rollover reset, added `london/overlap` gating & HTF guards, and later exposed the `late_ny` FOMC & fixed-bracket mismatch above.
+</details>
 
 ### Epistemic Boundary Matrix
 
@@ -137,38 +165,49 @@ EventLens treats **unfiltered forward telemetry** as first-class scientific evid
 
 ---
 
-## 4. Next-Phase Research Blueprint (v2)
+## 4. Multi-Asset Small-Account Blueprint (v3)
 
-| Stage | Core Design & Methodology | Gate / Artifact |
-|---|---|---|
-| **Stage 0 · Safety Halt** | Activate `--kill-switch` while running `24×5` quote (`live-quotes.sqlite`) and news (`observer.sqlite`) streams | Active (`0` open Demo positions) |
-| **Stage 1 · Two-Phase Ladder** | **Phase A:** Empirical discovery & reward benchmark on 14+ day real cloud data; **Phase B:** Scale to 2–5Y macro bars & decouple LLM semantic factors from a Walk-Forward ML/reward policy (`60% / 20% / 20%`) | Phase B unlocked only after positive Phase A out-of-sample alpha |
-| **Stage 2 · Dual Labeling & Attribution** | Algorithmic 3-tier markers (`90m >= 10p`, `4h >= 15p`, `8h >= 25p`) + human `Buy/Sell/Avoid` tags; **4 FX sessions**; bidirectional **`-60m` pre-arrival** (front-running/lag) + **`0–15m / 15–60m` post-arrival** news attribution | `Chart Lab` JSON + Colab dataset |
-| **Stage 3 · Net-R Reward & Exits** | Standardized net `R` after spread & Razor fees with `>70%` drawdown penalty, miss/avoid shaping, **4 exit templates** (`10/15p`, `14/24p+trail`, `18/36p`, `ATR`) + `30m/1h/4h` drift, evaluated on a **`70% / 30%` OOS split** | Reproducible Colab Reward Lab |
-| **Stage 4 · Strategy v5 & Auto-Evolution** | Stage A OOS win by `gemini-4-hydrogen` -> shipped **Strategy v5** (`v5.0`, `london/overlap`, `T2`, daily review reset), lifted `--kill-switch`, and activated 30m **Auto-Evolution Engine** | Live on `eventlens-demo-01` |
+Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) and **`233/233`** date-redacted Gemini 4 blind runs, **[Blueprint v3](docs/blueprint-v3-multi-asset.md)** ([中文版](docs/blueprint-v3-multi-asset_CN.md)) upgrades EventLens from single-pair `EUR/USD` (`~35` trades/yr) to an orthogonal multi-asset dual-track architecture aligned specifically for **`160 USD` Demo → `125 USD` Live** (`5.0%` max risk/trade, `12%` open-risk cap, `70%` **Margin-Clamp** sizing, `35 USD` floor):
 
-Full technical specification → **[docs/blueprint-v2.md](docs/blueprint-v2.md)**
+### Three-Phase Automatic Capital Ladder
 
-### Next-Phase Architecture: Blueprint v3 (Multi-Asset Small-Account Evolution)
-
-Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) and **`233/233`** date-redacted Gemini 4 blind runs, **[Blueprint v3](docs/blueprint-v3-multi-asset.md)** extends EventLens from single-pair `EUR/USD` (`~35` trades/yr) to an orthogonal multi-asset architecture sized specifically for **`160 USD` Demo → `125 USD` Live** (`5.0%` max risk/trade, `12%` open-risk cap, `70%` Margin-Clamp, `$35` floor):
-
-| Phase / Capital Band | Active Assets & Orthogonal Tracks | Why This Band Exists (Discrete `$125` Reality) | 2026 Cold-Start -> 2yr Clamped (`5%` Risk) |
+| Phase / Capital Band | Unlocked Tracks & Assets | Why `$125` Must Stage Below `$220` | 2026 Cold-Start → 2yr Clamped (`5%` Risk) |
 |---|---|---|---|
-| **Phase 1 (`35–220 USD`)** | **Track A Macro + Gemini 4 (`-35%` Pullback):** `NAS100` + `USDJPY` + `EURUSD` (`late_ny` FOMC fixed) | `XAUUSD` `1 oz` min-lot stop averaged `11.14 USD` in 2026 (`84%` skipped at `$125`); fine-lot Macro (`0.49–2.90 USD` SL) compounds past `220 USD` with `0` skips | `Phase 1 Only`: **`252.2 USD`** (`108` trades) → **`416.1 USD`** |
-| **Phase 2 (`220–600 USD`)** | Unlock **Track B (`XAUUSD` `09:30–09:45 NY` `15m-ORB`)** + `0.5x` Free-Roll Pyramid (`qty >= 2 * step`) | Zero-correlation (`r = -0.004..-0.034`) structural engine raises annual cadence to `~215–245/yr` | **`Ladder220 + Pyr`**: **`262.8 USD`** → **`955.8 USD`** (`163.8 USD` full-2yr w/o lock: `3,419.6 USD`) |
-| **Phase 3 (`>= 600 USD`)** | Automatic risk taper (`5% → 4%`, then `2.5% >= 1,500 USD`) | Locks multi-bagger equity gains and cuts tail drawdown while preserving Demo-First `!Account.IsLive` gate | Verified data & full report → **[Benchmark Report](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
+| **Phase 1 (`35–220 USD`)** | **Track A Macro + Gemini 4 (`-35%` Pullback):** `NAS100` + `USDJPY` + `EURUSD` (`late_ny` FOMC fixed) | In 2026 Gold vol (`~3,800 USD/oz`), `XAUUSD` `1 oz` min-lot stop averaged `11.14 USD` (rejecting `84%` of trades at `$125`); fine-lot Macro (`0.49–2.90 USD` SL) runs with `0` min-lot skips | `Phase 1 Only`: **`252.2 USD`** (`108` trades, `+102%`) → **`416.1 USD`** |
+| **Phase 2 (`220–600 USD`)** | Auto-unlock **Track B (`XAUUSD` `09:30–09:45 NY` `15m-ORB`)** + `0.5x` Free-Roll Pyramid (`qty >= 2 * step`) | Zero daily correlation (`r = -0.004..-0.034`) raises annual cadence to `~215–245/yr` and compresses portfolio DD | **`Ladder220 + Pyr`**: **`262.8 USD`** (`DD 35.2%`) → **`955.8 USD`** (`160 USD` Demo 2026 cold-start: **`450.4 USD`**) |
+| **Phase 3 (`>= 600 USD`)** | Automatic risk taper (`5% → 4%`, then `2.5% >= 1,500 USD`) | Protects multi-bagger compounding while prohibiting `8%+` over-risk (`86.5%` DD / `19.5%` bust) | Benchmark data → **[Benchmark Report](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
+
+### 4-Milestone Rollout & Demo-First Promotion Gate
+
+| Milestone | Scope | Gate / Deliverable |
+|---|---|---|
+| **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff) and replace fixed `v5.1` (`14p/25p/+11/6p`) with `1.5×ATR` + `QM_Full10E`/`Split10E` | Deployable immediately after operator sign-off |
+| **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, `Margin-Clamp`, and `CapitalLadderPolicy` | `pytest`, `mypy`, and 2yr discrete replay parity |
+| **M3 · Track B Gold + Multi-Asset Dashboard** | Ship `structural_orb.py` (`XAUUSD`), `NAS100`/`USDJPY` routing, and live Capital Ladder dashboard gauges | Deployed to `$160 USD` Belgium Demo VM |
+| **M4 · `$125` Live Promotion Gate** | Require **`>= 30` closed Demo trades (or 6 weeks)** with `100%` `ClosingDealId` reconciliation, slippage `<= 1.5x` model, and `PF > 1.15` | Only then may operator fund a separate **`125 USD` Live Phase 1** account |
+
+<details>
+<summary><strong>Historical Archive · Completed Blueprint v2 (Stages 0–4, Nov 25 – Dec 5, 2026)</strong></summary>
+
+| Stage | Outcome | Archive |
+|---|---|---|
+| **Stage 0 · Safety Halt** | Engaged `--kill-switch` on Nov 24 while collecting continuous tick (`live-quotes.sqlite`) and news (`observer.sqlite`) streams | Complete |
+| **Stage 1–3 · Chart Lab & Colab Reward** | Shipped `export-research`, bilingual interactive `Chart Lab`, `±60m` attribution, and `stage_a_quant_reward_lab.ipynb` | Complete |
+| **Stage 4 · Strategy v5 & Auto-Evolution** | Deployed `gemini-4-hydrogen` (`v5.0 → v5.1`), `30m` anti-turtle `evolve-tick`, dual rollback, and `b6a4e69` stability fixes | Live on Demo VM |
+
+Full v2 specification → **[docs/blueprint-v2.md](docs/blueprint-v2.md)**
+</details>
 
 ---
 
 ## 5. Live Bilingual Web Dashboard
 
-Monitor live equity, open/closed Demo positions, triggering news catalysts, full model Chain-of-Thought (`CoT`) reasoning, and decision audit logs directly from the browser:
+Monitor live equity, open/closed Demo positions, triggering news catalysts, Chain-of-Thought (`CoT`) feedback drawers, and v3 multi-asset benchmarks directly from the browser:
 
-- **Hosted Live Dashboard & Chart Lab:** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
+- **Hosted Live Dashboard, Chart Lab & v3 Lab:** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
 - **Stage A Colab Quant & Reward Lab:** **[Open in Google Colab ↗](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)** (`notebooks/stage_a_quant_reward_lab.ipynb`)
 - **Project Visual Overview:** **[https://lohis-aimbot.github.io/eventlens/](https://lohis-aimbot.github.io/eventlens/)**
-- **Capabilities:** Main-screen trade ledger (`#mainTradesSection`), clickable open position hero card, inline 3-tab CoT inspection drawer, daily FX PnL curves, **interactive Tab 3 `Chart Lab`** (`M5/M15/H1`, 3-tier algo overlays, manual `Buy/Sell/Avoid` labeling with JSON export, and `±60m` bidirectional news attribution), bilingual **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
+- **4 Interactive Tabs:** **Tab 1 `Live Intelligence`** (positions, Auto-Evolution Scoreboard & inline 3-tab feedback drawer), **Tab 2 `Performance & Ledger`**, **Tab 3 `Chart Lab`** (`M5/M15/H1`, 3-tier setups, manual `Buy/Sell/Avoid` tags & `±60m` attribution), and **Tab 4 `v3 Lab & Ladder`** (live Demo equity mapped onto the `$35–$220–$600` Capital Ladder, `late_ny` FOMC bug tracker, 7-asset friction matrix & `$125/$160` stress-test selector)—with **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
 
 ---
 

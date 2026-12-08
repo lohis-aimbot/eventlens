@@ -1267,7 +1267,9 @@ def test_continuous_rotating_bridge_watchline_trigger_latency_and_dedup_retry(
     from eventlens.runtime import ReviewPolicy, ShadowRunner
 
     t_start = datetime(2026, 12, 4, 2, 38, 42, tzinfo=UTC)  # 12h session started at 02:38:42Z
-    clock_now = datetime(2026, 12, 4, 13, 40, 7, tzinfo=UTC)  # Only ~58m left (< 4h max_holding_seconds!)
+    clock_now = datetime(
+        2026, 12, 4, 13, 40, 7, tzinfo=UTC
+    )  # Only ~58m left (< 4h max_holding_seconds!)
 
     bridge_dir = tmp_path / "bridge"
     bridge_dir.mkdir()
@@ -1448,9 +1450,7 @@ def test_continuous_rotating_bridge_watchline_trigger_latency_and_dedup_retry(
             quotes_db=q_db,
         )
         snap = json.loads(out_snap.read_text(encoding="utf-8"))
-        ok_dec = next(
-            d for d in snap["decisions"] if d["event_id"] == res_ok[0].event_id
-        )
+        ok_dec = next(d for d in snap["decisions"] if d["event_id"] == res_ok[0].event_id)
         assert ok_dec["timestamp"].startswith("2026-12-04T13:42:25")
         assert ok_dec["receipt_to_decision_ms"] == 0
     finally:
@@ -1558,8 +1558,6 @@ def test_pre_nfp_preview_ignored_and_watchline_review_fulfillment_not_penalized_
             == "watchline_fulfilled_by_review"
         )
         assert scored["investinglive:news:us-november-nfp:471ba8:r1"]["reward_score"] == 0.0
-        assert (
-            scored["internal_review:fce83d42-watchline"]["reward_regime"] == "active_entry"
-        )
+        assert scored["internal_review:fce83d42-watchline"]["reward_regime"] == "active_entry"
     finally:
         store.close()

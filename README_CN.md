@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 项测试通过" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/实时看板-Live_PWA-2563eb?style=flat-square" alt="在线实时看板" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Strategy-v5_自动进化-6366f1?style=flat-square" alt="Strategy v5 自动进化" />
+  <img src="https://img.shields.io/badge/Strategy-v5.1_实盘_·_v3_就绪-6366f1?style=flat-square" alt="Strategy v5.1 实盘 · v3 就绪" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="实盘物理阻断" />
 </p>
 
@@ -25,7 +25,7 @@
   <a href="#1-项目简介">项目简介</a> ·
   <a href="#2-系统架构与安全边界">系统架构</a> ·
   <a href="#3-实测评估与法医复盘">实测评估</a> ·
-  <a href="#4-下一阶段研究蓝图-v2">研究蓝图 v2</a> ·
+  <a href="#4-多品种小资金架构蓝图-v3">蓝图 v3</a> ·
   <a href="#5-在线双语实时看板">实时看板</a> ·
   <a href="#6-快速上手与复现验证">快速上手</a> ·
   <a href="#7-仓库结构与文档索引">仓库索引</a>
@@ -104,12 +104,42 @@ flowchart LR
 
 ## 3. 实测评估与法医复盘
 
-EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**如实纳入工程证据体系，作为系统演进的直接依据。
+EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏损、证伪假说与工程故障）**如实纳入工程证据体系，所有进化均由实盘证据驱动。
 
-### 2026-11-11 至 2026-11-24 Pepperstone Demo 实况复盘（`200 USD / 200x` Razor 档）
+### 2026-12 · `EUR/USD` 2 年 Gemini 4 Hydrogen 去泄露盲测（`233/233` 条）
 
-- **整体账面：** 净值由 **`176.10 USD` → `164.48 USD`**（`-6.6%`，距 `140 USD` 硬底线仍余 `24.48 USD`）；共成交 **`6` 笔（`0` 胜 / `6` 负）**；净盈亏 **`-11.62 USD`**（毛利 `-10.90 USD`，佣金 `0.72 USD`），平均 `-9.1 pips`。
-- **`v4.1` 前置降噪效果：** 日均 LLM 调用从撞上限的 **`80 次/天`** 降至 **`~24–27 次/天`**，拦截了 48 条非 G2/个股消息、37 次高频修稿、19 次空增量与 17 篇市场综述。
+在 `233` 条精确时间戳 Fed/FOMC 与美国宏观事件（`2025-01` → `2026-12`，扣除 Pepperstone `0.70p` 往返成本、严格单仓不重叠）上，`gemini-4-hydrogen`（`thinkingLevel="low"`，`0` 报错，`142 SKIP / 46 SHORT / 45 LONG`）展现出稳定的**噪音过滤与回撤粉碎**能力——前提是把现行固定点数底盘更换为动态 `1.5×ATR` 与 Qullamaggie 出场：
+
+| 策略组合（入场 + 出场底盘） | 笔数 (`n`) | 胜率 | 净收益 | PF | 最大回撤 | MC 触 `\$140` 线 | 核心定量结论 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **云端现行基准 (`v5.1`)**：纯机械 + `Fixed14p+v5.1` | 88 | 56.8% | **`-1.32R`** | 0.97 | 8.44R | 42.0% | `25p` 死止盈截断大行情 |
+| **云端现行基准 (`v5.1`)**：Gemini 4 共振 + `Fixed14p+v5.1` | 41 | 58.5% | **`-0.18R`** | 0.99 | 3.94R | 20.0% | 仅靠 LLM 无法挽救亏损出场 |
+| 对照组（纯机械无 LLM）+ `ATR1.5+QM_Full10E` | 86 | 25.6% | `+11.39R` | 1.29 | **12.74R** | 37.8% | 缺少过滤，回撤极深 (`L9`) |
+| **Gemini 4 共振 + `ATR1.5+QM_Split10E`**（`+1R` 平半仓） | **40** | **60.0%** | **`+6.72R`** | **1.39** | **3.91R** | **9.3%** | 稳健平衡：`Fed +4.6R` / `宏观 +2.1R` |
+| **Gemini 4 共振 + `ATR1.5+QM_Full10E`**（`M15 10 EMA`） | **40** | 27.5% | **`+9.75R`** | **1.55** | **4.37R** | 17.5% | **回撤骤降 66%**，`PF` 最高 |
+| 反证组：Gemini 4 `SKIP` 事件 + `ATR1.5+QM_Full10E` | 45 | 24.4% | `+2.73R` | 1.13 | **11.51R (`L14`)** | 35.5% | 证明被跳过事件确为高风险噪音 |
+
+> [!WARNING]
+> **实盘代码隐患审计：** 现网 [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py#L223-L227) 将 `allowed_entry_sessions` 锁死在 `("london", "overlap")`（`12:00 NY` 前），导致 **100% 拦截了在 `14:00 NY`（`late_ny`）发布的 FOMC 利率决议**（即便已有 `14:55 NY` 闭市拦截）。这 7 笔被误拦的 FOMC 决策占 `QM_Split10E` 利润的 **`82%`**（`+5.54R / +6.72R`）与 `QM_Full10E` 的 **`69%`**（`+6.70R / +9.75R`）。同时，`EUR/USD` `5m-ORB`、`2025 → 2026` 轻量 ML 与连胜加倍反马丁均已在样本外**证伪**。
+
+### 2026-12 · 7 品种 × 9 引擎小资金竞赛（`1,043,423` 根真实 Pepperstone M5）
+
+完整数据集与评测报告 → **[`docs/research/2026-12-multi-asset-small-account-benchmark.md`](docs/research/2026-12-multi-asset-small-account-benchmark.md)**：
+
+| 评级 | 品种 + 引擎 + 出场底盘 | 成本 / ATR | 笔数 (`年均`) | 2 年净收益 | PF | `2025` → `2026` 战绩 | 与黄金日相关性 |
+|---|---|---:|---:|---:|---:|---|---:|
+| **PASS** | **`XAUUSD` + `NY_15mORB` (`09:30 NY`) + `QM_Full20E_Pyr`** | **`7.8%`** | **319 (`165/yr`)** | **`+73.9R`** | **1.40** | **`+48.7R (171)` → `+25.2R (148)`** | `1.000` |
+| EDGE | `XAUUSD` + `NY_15mORB` + `QM_Full10E`（胜率 `54.2%`） | **`7.8%`** | 319 (`165/yr`) | `+41.1R` | 1.27 | `+32.1R (171)` → `+9.1R (148)` | `1.000` |
+| EDGE | **`USDJPY` + `Macro_PB35` + `QM_Full20E_Pyr`** | `16.9%` | 66 (`34/yr`) | **`+52.2R`** | **2.21** | **`+13.5R (20)` → `+38.7R (46)`** | `-0.034` |
+| EDGE | **`NAS100` + `Macro_5mORB` + `QM_Full20E_Pyr`** | **`7.8%`** | 148 (`77/yr`) | `+40.8R` | 1.47 | **`+31.8R (49)` → `+9.0R (99)`** | `-0.004` |
+| EDGE | `NAS100` + `Macro_PB35` + `QM_Full10E`（胜率 `59.7%`） | **`7.8%`** | 62 (`32/yr`) | `+15.6R` | **1.60** | `+8.4R (17)` → `+7.2R (45)` | `-0.021` |
+| EDGE | `NAS100` + `Macro_Gem4` + `QM_Full20E_Pyr` | **`7.8%`** | 29 (`15/yr`) | `+22.6R` | **2.42** | `+18.7R (5)` → `+3.9R (24)` | — |
+| 淘汰 | `NAS100 NY_15mORB`、**`BTCUSD`**、**`SpotCrude`**（`30.4%`）、**`XAGUSD`**（保证金 `112.74 USD`） | `21–30%` | — | `-1.6R..-16.4R` | `<0.93` | 双年/单年亏损或保证金超标 | 已淘汰 |
+
+<details>
+<summary><strong>历史档案 · 2026-11-11 至 11-24 Pepperstone Demo 初代实况复盘（v3.2–v4.1，6 笔）</strong></summary>
+
+- **整体账面：** 净值由 **`176.10 USD` → `164.48 USD`**（`-6.6%`）；共成交 **`6` 笔（`0` 胜 / `6` 负）**；净盈亏 **`-11.62 USD`**，最大浮盈全落在 `[+0.2p, +8.5p]`。
 
 | 日期 | 版本 | 方向 | 触发新闻与时段 | 净点数 / 平仓 | MFE / MAE | 1h / 4h / 12h 走势 | 法医级根因诊断 |
 |---|---|---|---|---|---|---|---|
@@ -120,11 +150,8 @@ EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**
 | `11-19` | `v4.0` | 多 | 费城联储（`6.3` vs `20.0`） | `-14.1p`（`14p` 止损） | **`+8.5p`** / `-13.7p` | `+4.0p / -15.6p / -26.2p` | 次级数据冲高逆美元主趋势失效 |
 | `11-24` | `v4.1` | 空 | 美联储 Williams（`23:09Z` 亚盘） | `-2.0p`（`5h` 超时） | `+3.9p / -13.0p` | `+1.3p / -2.5p / +4.6p` | 亚盘低流动性窗口无效消耗 |
 
-### 三大关键工程与量化结论
-
-1. **赔率结构错配：** 全部 `6` 笔交易的最大浮盈仅落在 `[+0.2p, +8.5p]`（无一笔达到 `+10p`），暴露了在缺少 `1H/4H/Daily` 多周期趋势与流动性时段过滤时，固定 `14p SL / 42p TP` 过于苛刻。
-2. **定位出隐藏的 `thesis_id` 复盘死锁 Bug：** `max_reviews_per_thesis = 3`（`src/eventlens/runtime.py:181,3607` 与 `src/eventlens/shadow_cli.py:1672`）按 `thesis_id` 统计终身复盘上限。而 `v4` 将所有回调观察统一挂载到单例 `MARKET_STATE_WATCH_THESIS_ID = "market-state-watch"`（`src/eventlens/trading/agent.py:35`），导致 `step_reviews()` 自 11 月 16 日起触顶冻结——**`v4.1`（11 月 19–23 日）下发的 42 个回调观察触发器全部为 `0` 复盘**。该修复已按计划延后至 Stage A 策略验证后随新版本一并发布。
-3. **理性熔断而非过度拟合：** 没有基于区区 6 笔亏损盲目微调止损参数，而是在 11 月 24 日启用 `--kill-switch` 停单止血，保留云端持续沉淀的真实报价（`~377 MB`）与宏观快讯（`~2.45 GB`）用于离线严谨归因。
+- **历史修复闭环：** 已据此激活 `--kill-switch`、解决 `MARKET_STATE_WATCH` 复盘死锁并发布 Strategy v5/v5.1。
+</details>
 
 ### 验证边界矩阵
 
@@ -137,38 +164,49 @@ EventLens 坚持将**真实运行结果（包括策略亏损与隐藏故障）**
 
 ---
 
-## 4. 下一阶段研究蓝图 (v2)
+## 4. 多品种小资金架构蓝图 (v3)
 
-| 关卡 | 核心设计方案 | 准入门槛 / 交付物 |
-|---|---|---|
-| **第 0 关 · 止血沉淀** | 激活 `--kill-switch` 停单，同时保持 `24×5` 真实报价（`live-quotes.sqlite`）与一手新闻（`observer.sqlite`）采集 | 已生效（当前 `0` 持仓） |
-| **第 1 关 · 两阶段演进** | **Phase A：** 基于 14+ 天真实云端数据反推理想机会与基准评分；**Phase B：** 扩展至 2–5 年历史数据，将 LLM 语义因子提取与 Walk-Forward 轻量机器学习决策/出场层解耦（`60% / 20% / 20%`） | Phase A 验证样本外正期望后方可开启 Phase B |
-| **第 2 关 · 双轨与归因** | 算法 3 级波段标注（`90m >= 10p`、`4h >= 15p`、`8h >= 25p`）+ 老板 `Buy/Sell/Avoid` 人工标注；**4 大外汇时段分桶**；**到达前 `-60m`（抓抢跑/延迟）+ 到达后 `0–15m / 15–60m`** 双向归因 | `Chart Lab` 标注 JSON + Colab 归因表 |
-| **第 3 关 · Net-R 与模板** | 扣除真实点差与 Razor 佣金的标准化净 `R` 评分（含 `>70%` 深度回撤惩罚与错过/避坑奖惩）、**4 套出场模板**（`10/15p`、`14/24p+移动`、`18/36p`、`ATR`）+ `30m/1h/4h` 自然漂移，`70% / 30%` 盲测隔离 | 可复现 Colab Reward 评估集 |
-| **第 4 关 · v5 升级与自动进化** | Stage A 盲测由 `gemini-4-hydrogen` 领跑 → 发布 **Strategy v5**（`v5.0`、欧盘门控、`T2`、每日复盘重置），解除 `--kill-switch` 并开启每 `30m` **自动进化闭环** | 已在 `eventlens-demo-01` 实盘运行 |
+基于 2 年 **`1,043,423`** 根真实 Pepperstone M5 K 线与 **`233/233`** 条去泄露 Gemini 4 盲测，**[多品种小资金蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)**（[English](docs/blueprint-v3-multi-asset.md)）将系统从单品种 `EUR/USD`（`~35` 笔/年）扩展为专为 **`160 USD` Demo → `125 USD` 小资金实盘** 设计的双轨正交架构（单笔 `5.0%` 风险上限、`12%` 并发上限、`70%` **保证金钳位缩仓**、`35 USD` 硬底线）：
 
-完整中文工程与量化蓝图 → **[docs/blueprint-v2_CN.md](docs/blueprint-v2_CN.md)**
+### 三阶段自动资金阶梯（Capital Ladder）
 
-### 下一代多品种小资金架构：蓝图 v3（`$160` Demo → `$125` 实盘）
-
-基于 2 年 **`1,043,423`** 根真实 Pepperstone M5 K 线与 **`233/233`** 条去泄露 Gemini 4 盲测，**[多品种小资金蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)** 将系统从单品种 `EUR/USD`（`~35` 笔/年）扩展为专为 **`160 USD` Demo → `125 USD` 小资金实盘**设计的双轨正交架构（单笔 `5%` 风险上限、`12%` 并发上限、`70%` 保证金钳位缩仓、`$35` 底线）：
-
-| 资金阶梯阶段 | 解锁品种与正交引擎 | 为什么必须在 `$125` 分阶段解锁 | 2026 高波冷启动 → 2 年离散实盘 (`5%` 风险) |
+| 资金阶梯阶段 | 解锁品种与正交引擎 | 为什么必须在 `\$125` 分阶段解锁 | 2026 高波冷启动 → 2 年离散实盘 (`5%` 风险) |
 |---|---|---|---|
-| **第一阶段（`35–220 USD`）** | **轨道 A 宏观 + Gemini 4（`-35%` 回踩）：** `NAS100` + `USDJPY` + `EURUSD`（已修复 `14:00 NY` FOMC 拦截） | `XAUUSD` 最小 `1 oz` 在 2026 均损达 `11.14 USD`（`125 USD` 直接跑会被拒单 84%）；细手数宏观三件套（`0.49–2.90 USD` 止损）零拒单破局 | 仅第一阶段：**`252.2 USD`**（`108` 笔）→ **`416.1 USD`** |
-| **第二阶段（`220–600 USD`）** | 解锁 **轨道 B（`XAUUSD` `09:30–09:45 NY` `15m-ORB`）** + 二阶段 `0.5x` 免费滚仓（`qty >= 2 * step`） | 与宏观零相关（`r = -0.004..-0.034`），把高质量年化火力推至 `~215–245` 笔/年 | **`阶梯 $220 + 滚仓`**：**`262.8 USD`** → **`955.8 USD`**（`$163.8` 全周期无锁达 `3,419.6 USD`） |
-| **第三阶段（`>= 600 USD`）** | 自动降档锁利（`5% → 4%`，`>= 1,500 USD` 再降至 `2.5%`） | 脱离小资金区间后锁定数倍盈利、收敛回撤，严格守住先 Demo 验收再转实盘的 `!Account.IsLive` 铁门槛 | 完整数据集与报告 → **[2 年基准评测](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
+| **第一阶段（`35–220 USD`）** | **轨道 A 宏观 + Gemini 4（`-35%` 回踩）：** `NAS100` + `USDJPY` + `EURUSD`（已修复 `14:00 NY` FOMC 拦截） | 2026 高金价下 `XAUUSD` 最小 `1 oz` 均损达 `11.14 USD`（`125 USD` 直接跑会被拒单 84%）；细手数宏观三件套（`0.49–2.90 USD` 止损）零拒单破局 | 仅第一阶段：**`252.2 USD`**（`108` 笔，`+102%`）→ **`416.1 USD`** |
+| **第二阶段（`220–600 USD`）** | 自动解锁 **轨道 B（`XAUUSD` `09:30–09:45 NY` `15m-ORB`）** + `0.5x` 免费滚仓（`qty >= 2 * step`） | 与宏观零相关（`r = -0.004..-0.034`），把高质量年化火力推至 `~215–245` 笔/年 | **`Ladder220 + 滚仓`**：**`262.8 USD`**（`DD 35.2%`）→ **`955.8 USD`**（`160 USD` Demo 2026 冷启动达 **`450.4 USD`**） |
+| **第三阶段（`>= 600 USD`）** | 自动降档锁利（`5% → 4%`，`>= 1,500 USD` 再降至 `2.5%`） | 脱离小资金后锁定数倍盈利，严禁 `8%+` 过重仓位（回撤 `86.5%` / 爆仓率 `19.5%`） | 完整基准数据 → **[2 年基准评测](docs/research/2026-12-multi-asset-small-account-benchmark.md)** |
+
+### 四阶段落地里程碑与实盘准入门槛
+
+| 里程碑 | 核心工作内容 | 验收标准 / 交付物 |
+|---|---|---|
+| **M1 · `EUR/USD` 痛点热修复与底盘升级** | 放通 `late_ny`（`14:00 NY` FOMC，保留 `14:55` 闭市拦截）并将 `v5.1` 升级为 `1.5×ATR` + `QM_Full10E`/`Split10E` | 待老板确认后部署至云端 Demo |
+| **M2 · 多品种 `.NET 6` 桥接与资金阶梯核心** | 改造 C# 桥接多品种流、`InstrumentSpec`、`Margin-Clamp` 缩仓与 `CapitalLadderPolicy` | 全套 `pytest` / `mypy` 与 2 年离散回归对齐 |
+| **M3 · 轨道 B 黄金引擎与多品种看板** | 上线 `structural_orb.py`（`XAUUSD`）、接通 `NAS100/USDJPY` 路由与多品种看板 | 部署至当前 `160 USD` 比利时 Demo 主机实测 |
+| **M4 · `125 USD` 实盘物理放行铁门槛** | 在 `160 USD` Demo 跑满 **`>= 30` 笔闭环成交（或 6 周）**，验证 100% `ClosingDealId` 对账、滑点 `<= 1.5x` 与 `PF > 1.15` | 达标后方允许另行启动 `125 USD` 实盘第一阶段 |
+
+<details>
+<summary><strong>历史档案 · 已完成的蓝图 v2 阶段（第 0–4 关，2026-11-25 至 12-05）</strong></summary>
+
+| 关卡 | 达成状态 | 归档 |
+|---|---|---|
+| **第 0 关 · 止血沉淀** | 11 月 24 日启用 `--kill-switch`，保持 `24×5` 报价（`live-quotes.sqlite`）与新闻（`observer.sqlite`）持续采集 | 已完成 |
+| **第 1–3 关 · Chart Lab 与 Colab** | 发布只读 `export-research`、双语 `Chart Lab` 标注台、`±60m` 双向归因与 `stage_a_quant_reward_lab.ipynb` | 已完成 |
+| **第 4 关 · Strategy v5 与自动进化** | 上线 `gemini-4-hydrogen`（`v5.0 → v5.1`）、`30m` 反乌龟打擂、双保险回滚及 `b6a4e69` 热修复 | 云端运行中 |
+
+完整中文工程与量化蓝图 v2 → **[docs/blueprint-v2_CN.md](docs/blueprint-v2_CN.md)**
+</details>
 
 ---
 
 ## 5. 在线双语实时看板
 
-可直接通过浏览器或手机端实时查阅云端净值曲线、历史开平仓与入场理由、大模型完整思考链（`CoT`）以及风控拦截日志：
+可直接通过浏览器或手机端实时查阅云端净值曲线、历史开平仓与入场理由、大模型反馈与 `v3` 多品种阶梯数据：
 
-- **实时 Web 看板与 K 线标注台：** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
+- **实时 Web 看板、Chart Lab 与 v3 实验室：** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
 - **Stage A Colab 量化实验室：** **[在 Google Colab 一键打开 ↗](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)**（`notebooks/stage_a_quant_reward_lab.ipynb`）
 - **项目可视化概览：** **[https://lohis-aimbot.github.io/eventlens/](https://lohis-aimbot.github.io/eventlens/)**
-- **核心特性：** 主界面直达持仓与开仓逻辑卡片（`#mainTradesSection`）、内嵌三段式 `CoT` 抽屉、每日量化报表、**桌面/手机双端 `Chart Lab`（`M5/M15/H1` 交互式 K 线、算法 3 级标记、老板手动 `Buy/Sell/Avoid` 标注与 JSON 导出、`±60m` 双向新闻归因）**、一键 **`中文 / EN`** 切换、明暗主题与手机 **PWA** 安装。
+- **4 大核心交互 Tab：** **Tab 1 `实时决策与反馈`**（持仓详情、自动进化考评台与三段式反馈抽屉）、**Tab 2 `每日量化报表`**、**Tab 3 `K 线标注台 Chart Lab`**（`M5/M15/H1` 交互式 K 线、算法 3 级标记、老板手动标注与 `±60m` 归因）及 **Tab 4 `v3 多品种与阶梯`**（实时 Demo 净值映射至 `\$35–\$220–\$600` 资金阶梯进度条、`late_ny` FOMC 隐患提示、7 品种摩擦体检表及 `\$125/\$160` 压力测试对比）——支持 **`中文 / EN`** 切换、明暗主题与手机 **PWA** 安装。
 
 ---
 
