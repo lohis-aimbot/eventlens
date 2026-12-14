@@ -61,7 +61,11 @@ from .trading.agent import (
     SinglePassTradingAgent,
 )
 from .trading.execution import SQLiteShadowLedger
-from .trading.risk import DeterministicHardRiskEngine, is_pullback_exempt_from_chase_5m
+from .trading.risk import (
+    DeterministicHardRiskEngine,
+    is_fomc_or_fed_policy_event,
+    is_pullback_exempt_from_chase_5m,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1082,7 +1086,9 @@ def _check_v5_candidate_risk_pass(
     if traj is None:
         return True
     sess = traj.fx_session or classify_fx_session(ctx.as_of)
-    if sess not in ("london", "overlap"):
+    if sess not in ("london", "overlap") and not (
+        sess == "late_ny" and is_fomc_or_fed_policy_event(ctx.event)
+    ):
         return False
     if traj.change_5m_pips is not None:
         side_sign = Decimal("1") if side == "long" else Decimal("-1")
@@ -1202,6 +1208,9 @@ async def _evaluate_profile_on_slice(
             max_hold_min=max(30, profile.max_holding_seconds // 60),
             m1_ts=m1_ts,
         )
+        item_headline = item.get("headline") or (
+            ctx.event.raw_text.splitlines()[0] if ctx.event.raw_text else None
+        )
         qual_ok, qual_tier = is_tradable_qualified_setup(
             sess,
             sim_long,
@@ -1209,6 +1218,7 @@ async def _evaluate_profile_on_slice(
             matched_tier=matched_tier,
             immediate_move_60m_pips=drifts["post_60m_pips"],
             immediate_move_15m_pips=drifts["post_15m_pips"],
+            headline=item_headline,
         )
         sc = score_decision_net_r(
             action=eff_action,
@@ -1685,6 +1695,7 @@ async def run_evolution_tick(
                         matched_tier=matched_tier,
                         immediate_move_60m_pips=drifts["post_60m_pips"],
                         immediate_move_15m_pips=drifts["post_15m_pips"],
+                        headline=headline,
                     )
                 sc = score_decision_net_r(
                     action=eff_action,

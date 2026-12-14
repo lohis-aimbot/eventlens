@@ -31,6 +31,7 @@ from eventlens.contracts import (
     to_broker_symbol,
 )
 from eventlens.dashboard import build_dashboard_snapshot
+from eventlens.evolution import StrategyProfile, _check_v5_candidate_risk_pass
 from eventlens.quotes import (
     BridgeQuote,
     BridgeStart,
@@ -42,6 +43,7 @@ from eventlens.quotes import (
     compute_wilder_atr,
     last_completed_h1_ema,
 )
+from eventlens.research_lab import is_non_tradable_noise_headline, is_tradable_qualified_setup
 from eventlens.runtime import IntradayEventRuntime, SQLiteRuntimeStore
 from eventlens.sources.ctrader_demo import DemoQuoteCollector, DirectoryTail
 from eventlens.sqlite_memory import SQLiteThesisMemory
@@ -899,3 +901,101 @@ def test_multi_symbol_bridge_ingestion_and_cs_safety_invariants(tmp_path: Path) 
     assert snap["capital_ladder"]["phase"] == "phase1"
     assert snap["capital_ladder"]["xauusd_unlocked"] is False
     assert snap["capital_ladder"]["distance_to_phase2_usd"] == pytest.approx(51.3, abs=0.01)
+
+
+def test_evolution_noise_headline_exclusion_and_arena_fomc_late_ny() -> None:
+    # Exact Dec 7-10 noise wraps that previously caused false anti-turtle rollback v5.1 -> v5.0
+    noise_headlines = [
+        "US stocks set for a rough open as Nscale pauses data center",
+        "Crude oil remains rangebound as Trump renews threats against Iran, while growth concerns increase",
+        "EUR/USD rallies ahead of the Fed decision. Is it too late for prop traders to buy?",
+        "Gold moves higher despite rising yields. Can buyers clear $3,700?",
+        "investingLive European session wrap: Post-Fed relief fades as markets brace for US inflation test",
+    ]
+    real_catalysts = [
+        "US November core CPI +0.2% vs +0.2% expected",
+        "ECB's Lane: I believe it would be wise to raise interest rates at the next meeting",
+        "Federal Reserve issues FOMC statement: target range held steady",
+    ]
+    good_eval = {"available": True, "r_net": 1.2, "mfe_pips": 22.0}
+    for hl in noise_headlines:
+        assert is_non_tradable_noise_headline(hl) is True, hl
+        qual, tier = is_tradable_qualified_setup(
+            "overlap",
+            good_eval,
+            None,
+            immediate_move_60m_pips=14.0,
+            immediate_move_15m_pips=6.0,
+            headline=hl,
+        )
+        assert (qual, tier) == (False, None)
+
+    for hl in real_catalysts:
+        assert is_non_tradable_noise_headline(hl) is False, hl
+
+    # late_ny FOMC release qualifies in both research_lab and evolution arena risk check
+    qual_fomc, _ = is_tradable_qualified_setup(
+        "late_ny",
+        good_eval,
+        None,
+        immediate_move_60m_pips=18.0,
+        immediate_move_15m_pips=8.0,
+        headline="Federal Reserve issues FOMC statement: target range unchanged",
+    )
+    assert qual_fomc is True
+
+    from eventlens.contracts import MemorySnapshot, PriceTrajectorySummary
+
+    fomc_ts = datetime(2026, 12, 9, 19, 0, 20, tzinfo=UTC)
+    prof = StrategyProfile.baseline_v5(fomc_ts)
+    traj = PriceTrajectorySummary(
+        instrument="EUR/USD",
+        as_of=fomc_ts,
+        current_mid=Decimal("1.08400"),
+        change_1m_pips=Decimal("-1.0"),
+        change_5m_pips=Decimal("-2.0"),
+        change_15m_pips=Decimal("-3.0"),
+        change_240m_pips=Decimal("-5.0"),
+        fx_session="late_ny",
+    )
+    mkt = MarketSnapshot(
+        snapshot_id="m-fomc",
+        as_of=fomc_ts,
+        quotes=(_make_quote("EUR/USD", "1.08398", "1.08402", fomc_ts),),
+        price_trajectory=traj,
+    )
+    port = PortfolioSnapshot(
+        snapshot_id="p-fomc", as_of=fomc_ts, base_currency="USD", equity=Decimal("168.70")
+    )
+    mem = MemorySnapshot(memory_version=0, as_of=fomc_ts)
+
+    fomc_ctx = AgentContext(
+        event=Event(
+            event_id="bundle:fed:0a590f4d5129c158",
+            source="fed_news",
+            source_type="macro",
+            source_reference="monetary20261209a.htm",
+            source_timestamp=fomc_ts - timedelta(seconds=3),
+            received_timestamp=fomc_ts,
+            raw_text="Federal Reserve issues FOMC statement",
+        ),
+        memory=mem,
+        portfolio=port,
+        market=mkt,
+        as_of=fomc_ts,
+    )
+    generic_ctx = fomc_ctx.model_copy(
+        update={
+            "event": Event(
+                event_id="investinglive:afternoon-wrap",
+                source="investinglive_news",
+                source_type="news",
+                source_reference="wrap-1",
+                source_timestamp=fomc_ts - timedelta(seconds=3),
+                received_timestamp=fomc_ts,
+                raw_text="US stocks drift sideways in afternoon session",
+            )
+        }
+    )
+    assert _check_v5_candidate_risk_pass(profile=prof, ctx=fomc_ctx, side="short") is True
+    assert _check_v5_candidate_risk_pass(profile=prof, ctx=generic_ctx, side="short") is False

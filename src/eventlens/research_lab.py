@@ -864,6 +864,50 @@ def simulate_exit_templates(
     }
 
 
+_NON_TRADABLE_WRAP_RE = re.compile(
+    r"\b(session wrap|markets? wrap|weekly outlook|market outlook for the week|chart of the day|"
+    r"what'?s next\??|is it too late|fomc preview|ahead of (the )?(fed|fomc|us cpi|ecb)|"
+    r"stock market open|turnaround friday|set for a rough open)\b",
+    re.IGNORECASE,
+)
+_NON_FX_ASSET_COMMENTARY_RE = re.compile(
+    r"\b(crude oil (continues|remains)|gold (moves|hit|consolidates|whipsaws|rebound|extends)|"
+    r"us stocks set for|us futures (stage|fight|flash)|nasdaq remains under pressure|"
+    r"indian rupee|canadian dollar falls)\b",
+    re.IGNORECASE,
+)
+_TIER1_FX_CATALYST_RE = re.compile(
+    r"(\bvs\.?\s+[+-]?\d|\bexpected\b|\bestimate\b|\b(core\s+)?(cpi|pce|ppi|nfp|gdp|pmi|ifo)\b|"
+    r"\b(payrolls|jobless claims|retail sales|rate decision|fomc statement|interest rates?|"
+    r"rate hike|rate cut|monetary\d{8}[a-z]\.htm)\b|\becb'?s\s+\w+\s*:)",
+    re.IGNORECASE,
+)
+_LATE_NY_FOMC_HEADLINE_RE = re.compile(
+    r"(federal reserve issues fomc statement|federal open market committee|fomc rate decision|"
+    r"fomc statement|summary of economic projections|monetary\d{8}[a-z]\.htm|"
+    r"\bfed\b.{0,30}\b(cuts?|hikes?|raises?|lowers?|holds?|leaves?|keeps?)\b.{0,30}\b(rates?|bps|unchanged|steady|target range)\b|"
+    r"\bpowell\b.{0,35}\b(press conference|presser|opening statement|fomc)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_non_tradable_noise_headline(headline: str | None) -> bool:
+    """Return True when headline is explicitly forbidden market-wrap or non-FX commentary noise.
+
+    Matches the `IGNORE_EVENT` exclusion rules in `SINGLE_PASS_SYSTEM_PROMPT` so auto-evolution
+    never levies anti-turtle miss penalties or triggers rollbacks when the model rightly ignores
+    stock/gold/oil wraps or clickbait previews.
+    """
+    if not headline or not headline.strip():
+        return False
+    text = headline.strip()
+    if _NON_TRADABLE_WRAP_RE.search(text):
+        return True
+    if _NON_FX_ASSET_COMMENTARY_RE.search(text) and not _TIER1_FX_CATALYST_RE.search(text):
+        return True
+    return False
+
+
 def is_tradable_qualified_setup(
     session: str,
     long_eval: dict[str, Any] | None,
@@ -875,9 +919,19 @@ def is_tradable_qualified_setup(
     immediate_move_60m_pips: float | None = None,
     immediate_move_15m_pips: float | None = None,
     min_immediate_15m_pips: float = 4.0,
+    headline: str | None = None,
+    allow_late_ny_fomc: bool = True,
 ) -> tuple[bool, int | None]:
     """Identify tradable setups inside allowed liquidity sessions for anti-turtle miss penalties."""
-    if session not in allowed_sessions:
+    if headline is not None and is_non_tradable_noise_headline(headline):
+        return False, None
+    session_allowed = session in allowed_sessions or (
+        allow_late_ny_fomc
+        and session == "late_ny"
+        and headline is not None
+        and bool(_LATE_NY_FOMC_HEADLINE_RE.search(headline))
+    )
+    if not session_allowed:
         return False, None
     r_long = (
         float(long_eval["r_net"])
