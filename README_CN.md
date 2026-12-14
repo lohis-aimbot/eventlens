@@ -5,10 +5,10 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 项测试通过" />
+  <img src="https://img.shields.io/badge/Tests-200_Passing-10b981?style=flat-square" alt="200 项测试通过" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/实时看板-Live_PWA-2563eb?style=flat-square" alt="在线实时看板" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Strategy-v5.1_实盘_·_v3_就绪-6366f1?style=flat-square" alt="Strategy v5.1 实盘 · v3 就绪" />
+  <img src="https://img.shields.io/badge/蓝图_v3-M1–M3_云端_Demo_运行中-6366f1?style=flat-square" alt="蓝图 v3 M1-M3 云端 Demo 运行中" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="实盘物理阻断" />
 </p>
 
@@ -35,6 +35,7 @@
 
 ## 最新进展与研究日志
 
+- **`[2026/12/14]`** **多品种架构蓝图 v3（M1–M3）正式上线比利时云端 Demo 主机（`eventlens-demo-01`，账户 `#5298703`）**（`fb2f402` → `18a4e6c`，**`200/200` 测试全过 + `30` 个源码文件严格 `mypy` 零报错**）：云端 `.NET 6` 编译多品种 `EventLensCliBridge.algo`（`0` 警告 `0` 错误），4 路实时盘口 **`EURUSD`、`NAS100`、`USDJPY`、`XAUUSD`** 以 `0.1s` 延迟同步入库；正式激活 `MultiAssetV3Orchestrator`（`v3-multi-asset.sqlite`，`PortfolioHardRiskEngine` 单笔 `5%` / 并发 `12%` / `70%` 保证金钳位 / `220 USD` 黄金阶梯解锁、轨道 A 宏观路由、轨道 B 黄金 `09:30–09:45 NY` 15m-ORB 及 Qullamaggie `+1R` 保本/分批/加仓/`M15 EMA` 追踪出场）；云端生效 `14:00 NY` (`late_ny`) FOMC 白名单；排除非外汇综述误触发进化回滚；根治线上遗留 `runtime_reviews.dedup_key` 死循环阻塞；安全压缩 `observer.sqlite`（`15.8 GB → 379 MB`，根分区 `97% → 44%`）；并将 `v3_runtime` 实时敞口同步至 Web 看板 Tab 4。
 - **`[2026/12/08]`** 发布 **[多品种小资金演进与工程蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)**（[English](docs/blueprint-v3-multi-asset.md)）与 **[2 年 7 品种基准评测报告](docs/research/2026-12-multi-asset-small-account-benchmark.md)**：基于 7 品种 2 年真实 Pepperstone M5 数据（`2025-01` → `2026-12`，共 **`1,043,423`** 根），证实 `XAUUSD` `09:30–09:45 NY 15m-ORB`（`319` 笔/`165` 笔每年，`+73.9R`，`PF 1.40`）与 `NAS100` / `USDJPY` / `EURUSD` 宏观引擎日收益近零相关（`r = -0.004..-0.034`）；证伪淘汰 `BTCUSD`（`-1.6R..-8.0R`）、`SpotCrude`（`30.4%` 点差摩擦，`-5.6R..-16.4R`）与 `XAGUSD`（最小保证金 `112.74 USD` 占 69% 资金）；并针对 **`160 USD` Demo → `125 USD` 实盘** 锁定 **三阶段自动资金阶梯**（`220 USD` 以下锁定黄金、先跑细颗粒度宏观三件套，突破 `220 USD` 自动解锁黄金，2026 高波冷启动实现 `125 USD → 262.8 USD`、2 年跑至 `955.8 USD`）。
 - **`[2026/12/07]`** 完成 `EUR/USD` 2 年 **`233/233` 条去时间泄露 `gemini-4-hydrogen` 盲测**（`thinkingLevel="low"`，`0` 报错，`142 SKIP / 46 SHORT / 45 LONG`）：Gemini 4 语义过滤 + `-35%` 回踩入场配合 Qullamaggie `1.5×ATR` 动态止损与 `M15 10 EMA` 出场将 `PF` 推升至 **`1.39`（`QM_Split10E`，胜率 `60.0%`）–`1.55`（`QM_Full10E`，`+9.75R`）**，最大回撤较纯机械入场骤降 **`66%`**（`12.74R → 4.37R`）；证伪 `EUR/USD` `5m-ORB`、小样本机器学习筛选与连胜加倍反马丁；同时定位到云端 [`risk.py`](src/eventlens/trading/risk.py#L223-L227) 将 `allowed_entry_sessions` 写死为 `("london", "overlap")`，意外拦截了 `100%` 的 `14:00 NY` (`late_ny`) FOMC 决议（占回测总利润的 `69%–82%`）。
 - **`[2026/12/05]`** 发布线上热修复 `b6a4e69` 并部署至 `eventlens-demo-01`：根治 `12h` 报价文件轮转导致的观察线冻结、修正复盘延迟时间戳归因、保护去重重试逻辑并清理 `evolution.sqlite` 误判 NFP 踏空回滚（`188/188` 测试通过）。
@@ -110,7 +111,7 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 
 在 `233` 条精确时间戳 Fed/FOMC 与美国宏观事件（`2025-01` → `2026-12`，扣除 Pepperstone `0.70p` 往返成本、严格单仓不重叠）上，`gemini-4-hydrogen`（`thinkingLevel="low"`，`0` 报错，`142 SKIP / 46 SHORT / 45 LONG`）展现出稳定的**噪音过滤与回撤粉碎**能力——前提是把现行固定点数底盘更换为动态 `1.5×ATR` 与 Qullamaggie 出场：
 
-| 策略组合（入场 + 出场底盘） | 笔数 (`n`) | 胜率 | 净收益 | PF | 最大回撤 | MC 触 `\$140` 线 | 核心定量结论 |
+| 策略组合（入场 + 出场底盘） | 笔数 (`n`) | 胜率 | 净收益 | PF | 最大回撤 | MC 触 `$140` 线 | 核心定量结论 |
 |---|---:|---:|---:|---:|---:|---:|---|
 | **云端现行基准 (`v5.1`)**：纯机械 + `Fixed14p+v5.1` | 88 | 56.8% | **`-1.32R`** | 0.97 | 8.44R | 42.0% | `25p` 死止盈截断大行情 |
 | **云端现行基准 (`v5.1`)**：Gemini 4 共振 + `Fixed14p+v5.1` | 41 | 58.5% | **`-0.18R`** | 0.99 | 3.94R | 20.0% | 仅靠 LLM 无法挽救亏损出场 |
@@ -119,8 +120,8 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 | **Gemini 4 共振 + `ATR1.5+QM_Full10E`**（`M15 10 EMA`） | **40** | 27.5% | **`+9.75R`** | **1.55** | **4.37R** | 17.5% | **回撤骤降 66%**，`PF` 最高 |
 | 反证组：Gemini 4 `SKIP` 事件 + `ATR1.5+QM_Full10E` | 45 | 24.4% | `+2.73R` | 1.13 | **11.51R (`L14`)** | 35.5% | 证明被跳过事件确为高风险噪音 |
 
-> [!WARNING]
-> **实盘代码隐患审计：** 现网 [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py#L223-L227) 将 `allowed_entry_sessions` 锁死在 `("london", "overlap")`（`12:00 NY` 前），导致 **100% 拦截了在 `14:00 NY`（`late_ny`）发布的 FOMC 利率决议**（即便已有 `14:55 NY` 闭市拦截）。这 7 笔被误拦的 FOMC 决策占 `QM_Split10E` 利润的 **`82%`**（`+5.54R / +6.72R`）与 `QM_Full10E` 的 **`69%`**（`+6.70R / +9.75R`）。同时，`EUR/USD` `5m-ORB`、`2025 → 2026` 轻量 ML 与连胜加倍反马丁均已在样本外**证伪**。
+> [!NOTE]
+> **`late_ny` FOMC 白名单已于 M1 上线（`2026/12/14`）：** 旧版 [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py) 将 `allowed_entry_sessions` 锁死在 `("london", "overlap")`（`12:00 NY` 前），导致 **100% 拦截了 `14:00 NY`（`late_ny`）发布的 FOMC 利率决议**（含 12 月 9 日 `19:00 UTC`），白白错失 `QM_Split10E` **`82%`**（`+5.54R / +6.72R`）与 `QM_Full10E` **`69%`**（`+6.70R / +9.75R`）利润。M1（`fb2f402` + `132888f`，现已在 `eventlens-demo-01` 实跑）已启用 `allow_late_ny_fomc_events=True` 并保留 `14:55 NY` 闭市截止线。同时，`EUR/USD` `5m-ORB`、`2025 → 2026` 轻量 ML 与连胜加倍反马丁均已在样本外**证伪**淘汰。
 
 ### 2026-12 · 7 品种 × 9 引擎小资金竞赛（`1,043,423` 根真实 Pepperstone M5）
 
@@ -157,8 +158,8 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 
 | 可信等级 | 当前已覆盖范围 |
 |---|---|
-| **离线验证（Offline-Verified）** | **`188` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`26 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 硬风控、自动进化算分与双回滚、反乌龟捕获门禁及只读导出管线 |
-| **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、`demo-reconcile`、有界 `demo-smoke`、`24×5` 连续 EUR/USD 报价与一手新闻 SQLite 沉淀（11 月 11 日至今）及 Strategy v5 受控 Demo 前向运行 |
+| **离线验证（Offline-Verified）** | **`200` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`30 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 与 v3 多品种硬风控（`PortfolioHardRiskEngine`、`Margin-Clamp`、`$220` 黄金阶梯）、轨道 A/B 调度、Qullamaggie 出场、自动进化双回滚及只读导出管线 |
+| **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、**4 品种并发 `.NET 6` 桥接（`EURUSD`/`NAS100`/`USDJPY`/`XAUUSD` 延迟 `0.1s`）**、`v3-multi-asset.sqlite` 第一阶段实跑（Demo `#5298703` / `$168.70`）、`demo-reconcile`、`24×5` 连续报价与新闻沉淀及 `v3_runtime` 实时看板推送 |
 | **持续自动进化** | 云端 `eventlens-evolution.timer`（每 `30m` 结算、`-1.0x / -1.25x` T3 踏空倒扣、`>= 40%` 捕获一票否决、`6` 簇/`48h` Meta-Optimizer 打擂、无感热更新及 `2` 连亏 / `-1.5` 分自动回滚） |
 | **物理阻断（Hard-Blocked）** | 一切真实资金账户（Live）与实盘券商接口（代码与桥接器双层 `!Account.IsLive` 拦截） |
 
@@ -170,7 +171,7 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 
 ### 三阶段自动资金阶梯（Capital Ladder）
 
-| 资金阶梯阶段 | 解锁品种与正交引擎 | 为什么必须在 `\$125` 分阶段解锁 | 2026 高波冷启动 → 2 年离散实盘 (`5%` 风险) |
+| 资金阶梯阶段 | 解锁品种与正交引擎 | 为什么必须在 `$125` 分阶段解锁 | 2026 高波冷启动 → 2 年离散实盘 (`5%` 风险) |
 |---|---|---|---|
 | **第一阶段（`35–220 USD`）** | **轨道 A 宏观 + Gemini 4（`-35%` 回踩）：** `NAS100` + `USDJPY` + `EURUSD`（已修复 `14:00 NY` FOMC 拦截） | 2026 高金价下 `XAUUSD` 最小 `1 oz` 均损达 `11.14 USD`（`125 USD` 直接跑会被拒单 84%）；细手数宏观三件套（`0.49–2.90 USD` 止损）零拒单破局 | 仅第一阶段：**`252.2 USD`**（`108` 笔，`+102%`）→ **`416.1 USD`** |
 | **第二阶段（`220–600 USD`）** | 自动解锁 **轨道 B（`XAUUSD` `09:30–09:45 NY` `15m-ORB`）** + `0.5x` 免费滚仓（`qty >= 2 * step`） | 与宏观零相关（`r = -0.004..-0.034`），把高质量年化火力推至 `~215–245` 笔/年 | **`Ladder220 + 滚仓`**：**`262.8 USD`**（`DD 35.2%`）→ **`955.8 USD`**（`160 USD` Demo 2026 冷启动达 **`450.4 USD`**） |
@@ -178,12 +179,12 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 
 ### 四阶段落地里程碑与实盘准入门槛
 
-| 里程碑 | 核心工作内容 | 验收标准 / 交付物 |
+| 里程碑 | 核心工作内容 | 当前状态 / 交付物 |
 |---|---|---|
-| **M1 · `EUR/USD` 痛点热修复与底盘升级** | 放通 `late_ny`（`14:00 NY` FOMC，保留 `14:55` 闭市拦截）并将 `v5.1` 升级为 `1.5×ATR` + `QM_Full10E`/`Split10E` | 待老板确认后部署至云端 Demo |
-| **M2 · 多品种 `.NET 6` 桥接与资金阶梯核心** | 改造 C# 桥接多品种流、`InstrumentSpec`、`Margin-Clamp` 缩仓与 `CapitalLadderPolicy` | 全套 `pytest` / `mypy` 与 2 年离散回归对齐 |
-| **M3 · 轨道 B 黄金引擎与多品种看板** | 上线 `structural_orb.py`（`XAUUSD`）、接通 `NAS100/USDJPY` 路由与多品种看板 | 部署至当前 `160 USD` 比利时 Demo 主机实测 |
-| **M4 · `125 USD` 实盘物理放行铁门槛** | 在 `160 USD` Demo 跑满 **`>= 30` 笔闭环成交（或 6 周）**，验证 100% `ClosingDealId` 对账、滑点 `<= 1.5x` 与 `PF > 1.15` | 达标后方允许另行启动 `125 USD` 实盘第一阶段 |
+| **M1 · `EUR/USD` 痛点热修复与底盘升级** | 放通 `late_ny`（`14:00 NY` FOMC，保留 `14:55` 闭市拦截）、排除非外汇综述误回滚并实现 `qullamaggie.py`（`1.5×ATR` + `+1R` 保本/分批/`M15 EMA`） | **✅ 已上线云端 Demo**（`fb2f402`, `132888f`） |
+| **M2 · 多品种 `.NET 6` 桥接与资金阶梯核心** | 改造 C# 多品种流、`InstrumentSpec`、因果 M5/M15/H1 指标构建、`Margin-Clamp` 缩仓、`CapitalLadderPolicy` 与 `PortfolioHardRiskEngine` | **✅ 已上线云端 Demo**（`fb2f402`，4 品种 `0.1s` 入库） |
+| **M3 · 多品种调度内核、轨道 B 黄金与实时看板** | 上线 `v3_orchestrator.py`、`structural_orb.py`（`XAUUSD`）、`macro_router.py`（`NAS100/USDJPY/EURUSD`）、多品种 Demo 下单、复盘死循环热修与实时 `v3_runtime` 看板 | **✅ 已上线云端 Demo**（`c5b0796`, `18a4e6c`, `#5298703`） |
+| **M4 · `125 USD` 实盘物理放行铁门槛** | 在 `160+ USD` Demo 跑满 **`>= 30` 笔闭环成交（或 6 周）**，验证 100% `ClosingDealId` 对账、滑点 `<= 1.5x` 与 `PF > 1.15` | **⏳ 前向实测中**（Phase 1 `$168.70` Demo 运行中） |
 
 <details>
 <summary><strong>历史档案 · 已完成的蓝图 v2 阶段（第 0–4 关，2026-11-25 至 12-05）</strong></summary>
@@ -206,7 +207,7 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 - **实时 Web 看板、Chart Lab 与 v3 实验室：** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
 - **Stage A Colab 量化实验室：** **[在 Google Colab 一键打开 ↗](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)**（`notebooks/stage_a_quant_reward_lab.ipynb`）
 - **项目可视化概览：** **[https://lohis-aimbot.github.io/eventlens/](https://lohis-aimbot.github.io/eventlens/)**
-- **4 大核心交互 Tab：** **Tab 1 `实时决策与反馈`**（持仓详情、自动进化考评台与三段式反馈抽屉）、**Tab 2 `每日量化报表`**、**Tab 3 `K 线标注台 Chart Lab`**（`M5/M15/H1` 交互式 K 线、算法 3 级标记、老板手动标注与 `±60m` 归因）及 **Tab 4 `v3 多品种与阶梯`**（实时 Demo 净值映射至 `\$35–\$220–\$600` 资金阶梯进度条、`late_ny` FOMC 隐患提示、7 品种摩擦体检表及 `\$125/\$160` 压力测试对比）——支持 **`中文 / EN`** 切换、明暗主题与手机 **PWA** 安装。
+- **4 大核心交互 Tab：** **Tab 1 `实时决策与反馈`**（持仓详情、自动进化考评台与三段式反馈抽屉）、**Tab 2 `每日量化报表`**、**Tab 3 `K 线标注台 Chart Lab`**（`M5/M15/H1` 交互式 K 线、算法 3 级标记、老板手动标注与 `±60m` 归因）及 **Tab 4 `v3 多品种与阶梯`**（实时 Demo 净值映射至 `$35–$220–$600` 资金阶梯进度条、实时 `v3_runtime` 组合敞口 `x.x% / 12.0%`、活跃 Track A 观察线与 Qullamaggie 持仓腿、`late_ny` FOMC 生效状态徽标、7 品种摩擦体检表及 `$125/$160` 压力测试对比）——支持 **`中文 / EN`** 切换、明暗主题与手机 **PWA** 安装。
 
 ---
 
@@ -222,7 +223,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# 运行完整 CI 质量门禁（188 项测试通过）
+# 运行完整 CI 质量门禁（200 项测试通过）
 ruff check .
 ruff format --check .
 mypy src
@@ -263,7 +264,7 @@ Ubuntu 24.04 + Docker `.NET 6` 云端无人值守配置手册 → **[docs/cloud-
 ## 7. 仓库结构与文档索引
 
 <details>
-<summary><strong>项目目录结构（26 个核心源码文件与云端部署组件）</strong></summary>
+<summary><strong>项目目录结构（30 个核心源码文件与云端部署组件）</strong></summary>
 
 ```text
 eventlens/
@@ -285,19 +286,23 @@ eventlens/
 │   │   └── events.py                通用新闻源与过滤接口定义
 │   └── trading/
 │       ├── agent.py                 SinglePassTradingAgent（single-pass-agent-v5.0 + 热更新规则）
-│       ├── portfolio.py             目标仓位计算与置信度 q 关联风险预算
-│       ├── risk.py                  DeterministicHardRiskEngine（时段、5m/4h 硬门禁、--kill-switch）
+│       ├── portfolio.py             目标仓位计算、置信度 q 风险预算与 Margin-Clamp 缩仓量化器
+│       ├── risk.py                  DeterministicHardRiskEngine、CapitalLadderPolicy 与 PortfolioHardRiskEngine
+│       ├── qullamaggie.py           动态 1.5×ATR 止损、+1R 保本、分批减仓、免费滚仓与 M15 EMA 追踪出场
+│       ├── structural_orb.py        轨道 B 黄金 NY 09:30–09:45 15m-ORB + H1 EMA(20) 顺势引擎
+│       ├── macro_router.py          轨道 A Gemini 4 宏观路由 -> NAS100 / USDJPY / EURUSD 观察线
+│       ├── v3_orchestrator.py       SQLite 持久化多品种调度内核 MultiAssetV3Orchestrator
 │       ├── execution.py             SQLiteShadowLedger 与脱离模型的 T2 点数 SL/TP/移动止盈
-│       └── ctrader_cli_broker.py    基于 ClosingDealId 核验的 CLI Demo 执行引擎 (!IsLive)
-├── ctrader/EventLensCliBridge/      .NET 6 cBot（cTrader.Automate 1.0.21）与锁包清单
+│       └── ctrader_cli_broker.py    多品种小数手数 ClosingDealId 核验 CLI Demo 执行引擎 (!IsLive)
+├── ctrader/EventLensCliBridge/      多品种 .NET 6 cBot（cTrader.Automate 1.0.21）与锁包清单
 ├── deploy/gcp/                      Ubuntu 24.04 初始化、Docker Compose、看门狗、进化定时器与 systemd 单元
 ├── docs/
 │   ├── blueprint-v3-multi-asset_CN.md / .md 多品种小资金蓝图 v3（$160 Demo -> $125 实盘架构与阶梯）
 │   ├── blueprint-v2_CN.md / .md     总指挥蓝图 v2（第 0-4 关完整工程与量化设计）
-│   ├── dashboard/                   在线双语 PWA Web 看板、自动进化考评台与 Chart Lab
+│   ├── dashboard/                   在线双语 PWA Web 看板、自动进化考评台、Chart Lab 与 v3 实验室
 │   └── research/                    2 年跨品种与 Gemini 4 基准评测数据、云端审计与 FOMC 研究
 ├── configs/ & notebooks/            Stage A Colab 量化与 Reward 实验室及诊断 Notebook
-└── tests/                           188 项单元、协议、状态机、云端故障与自动进化测试
+└── tests/                           200 项单元、协议、状态机、多品种 v3、云端故障与自动进化测试
 ```
 </details>
 

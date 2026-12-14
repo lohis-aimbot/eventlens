@@ -5,10 +5,10 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-188_Passing-10b981?style=flat-square" alt="188 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-200_Passing-10b981?style=flat-square" alt="200 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Strategy-v5.1_Live_%C2%B7_v3_Ready-6366f1?style=flat-square" alt="Strategy v5.1 Live · v3 Ready" />
+  <img src="https://img.shields.io/badge/Blueprint_v3-M1%E2%80%93M3_Live_on_Demo-6366f1?style=flat-square" alt="Blueprint v3 M1-M3 Live on Demo" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="Demo-Only Locked" />
 </p>
 
@@ -35,6 +35,7 @@
 
 ## News & Research Log
 
+- **`[2026/12/14]`** **Blueprint v3 Milestones M1–M3 Deployed Live to Belgium Demo VM (`eventlens-demo-01`, `#5298703`)** (`fb2f402` → `18a4e6c`, **`200/200` tests + strict `mypy` across `30` source files**): rebuilt `.NET 6` `EventLensCliBridge.algo` (`0 warnings, 0 errors`) streaming **`EURUSD`, `NAS100`, `USDJPY`, `XAUUSD`** concurrently at `0.1s` quote latency; activated `MultiAssetV3Orchestrator` (`v3-multi-asset.sqlite`, `PortfolioHardRiskEngine` `5%` per-trade / `12%` simultaneous risk cap / `70%` Margin-Clamp / `$220` Gold Capital Ladder, Track A macro routing, Track B `XAU/USD` `09:30–09:45 NY` 15m-ORB, and Qullamaggie `+1R` BE / Split / Pyramid / `M15 EMA` exits); restored `14:00 NY` (`late_ny`) FOMC whitelist; excluded non-FX wraps from anti-turtle rollback; fixed a live legacy `runtime_reviews.dedup_key` deadlock blocking stateful reviews; compacted `observer.sqlite` (`15.8 GB → 379 MB`, disk `97% → 44%`); and synced live `v3_runtime` telemetry to Tab 4 of the Web Dashboard.
 - **`[2026/12/08]`** Published **[Multi-Asset Small-Account Architecture Blueprint v3](docs/blueprint-v3-multi-asset.md)** ([中文版](docs/blueprint-v3-multi-asset_CN.md)) & **[2-Year Championship Benchmark](docs/research/2026-12-multi-asset-small-account-benchmark.md)** across **`1,043,423`** real Pepperstone M5 bars (`7` instruments, `2025-01` → `2026-12`): proved `XAUUSD` `NY 09:30–09:45 15m-ORB` (`319` trades / `165/yr`, `+73.9R`, `PF 1.40`) is near-zero correlated (`r = -0.004..-0.034`) with `NAS100` / `USDJPY` / `EURUSD` macro engines; eliminated `BTCUSD` (`-1.6R..-8.0R`), `SpotCrude` (`30.4%` friction, `-5.6R..-16.4R`), and `XAGUSD` (`112.74 USD` min margin); and designed a **3-Phase Capital Ladder** for `160 USD` Demo → `125 USD` Live (`NAS100 + USDJPY + EURUSD` below `220 USD`, unlocking `XAUUSD` at `220 USD`, turning `125 USD` into `262.8 USD` in 2026 cold-start / `955.8 USD` over 2 years at `5%` risk).
 - **`[2026/12/07]`** Completed **`233/233` Date-Redacted Gemini 4 Hydrogen Blind Backtest** (`thinkingLevel="low"`, `0` API errors, `142 SKIP / 46 SHORT / 45 LONG`) on 2-year `EUR/USD`: combining Gemini 4 catalyst filtering + `-35%` Pullback Watchline with Qullamaggie `1.5×ATR` stops & `M15 10 EMA` exits lifted `PF` to **`1.39` (`QM_Split10E`, `WR 60.0%`)–`1.55` (`QM_Full10E`, `+9.75R`)** and cut MaxDD by **`66%`** (`12.74R → 4.37R`) over pure mechanical entries (`+2.73R` / `11.51R DD` on Gemini `SKIP`s); falsified `EUR/USD` `5m-ORB`, small-sample ML, and Anti-Martingale streak doubling; and uncovered a live [`risk.py`](src/eventlens/trading/risk.py#L223-L227) bug where `allowed_entry_sessions=("london", "overlap")` accidentally blocked `100%` of `14:00 NY` (`late_ny`) FOMC decisions (`69%–82%` of total backtest profit).
 - **`[2026/12/05]`** Deployed commit `b6a4e69` fixing four production runtime/evolution/dashboard issues on `eventlens-demo-01`: eliminated the `12h` bridge watchline freeze across quote-file rotations, corrected review lag timestamp attribution, guarded deduplication retries, and prevented false NFP miss rollbacks in `evolution.sqlite` (`188/188` pytest green).
@@ -119,8 +120,8 @@ Across `233` exact-timestamp Fed/FOMC & US Macro releases (`2025-01` → `2026-1
 | **Gemini 4 Resonant + `ATR1.5+QM_Full10E`** (`M15 10 EMA`) | **40** | 27.5% | **`+9.75R`** | **1.55** | **4.37R** | 17.5% | **`-66%` MaxDD**, highest `PF` (`Fed +5.2R, Mac +4.6R`) |
 | Counterfactual Gemini `SKIP`s (`ATR1.5+QM_Full10E`) | 45 | 24.4% | `+2.73R` | 1.13 | **11.51R (`L14`)** | 35.5% | Confirms rejected events are low-quality churn |
 
-> [!WARNING]
-> **Critical Live Bug Discovered in `risk.py`:** Production [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py#L223-L227) restricts entries to `allowed_entry_sessions=("london", "overlap")` (`<= 12:00 NY`), unintentionally rejecting **100% of `14:00 NY` (`late_ny`) FOMC decisions**—even though `entry_cutoff_minutes_before_close=120` already stops entries safely at `14:55 NY`. Those 7 blocked `late_ny` FOMC trades generated **`+5.54R / +6.72R` (`82%`)** of `QM_Split10E` profit and **`+6.70R / +9.75R` (`69%`)** of `QM_Full10E` profit. Meanwhile, `EUR/USD` `5m-ORB`, `2025 -> 2026` Walk-Forward ML (`bottom 50% > top 50%`), and Anti-Martingale streak doubling were all **falsified** and excluded.
+> [!NOTE]
+> **Live `late_ny` FOMC Whitelist Shipped (M1, `2026/12/14`):** Earlier production [`src/eventlens/trading/risk.py`](src/eventlens/trading/risk.py) restricted entries to `allowed_entry_sessions=("london", "overlap")` (`<= 12:00 NY`), accidentally rejecting **100% of `14:00 NY` (`late_ny`) FOMC decisions** (including Dec 9 `19:00 UTC`), which accounted for **`+5.54R / +6.72R` (`82%`)** of `QM_Split10E` profit and **`+6.70R / +9.75R` (`69%`)** of `QM_Full10E` profit. M1 (`fb2f402` + `132888f`, now live on `eventlens-demo-01`) enables `allow_late_ny_fomc_events=True` while preserving the `14:55 NY` entry cutoff. Meanwhile, `EUR/USD` `5m-ORB`, `2025 -> 2026` Walk-Forward ML (`bottom 50% > top 50%`), and Anti-Martingale streak doubling remain **falsified** and excluded.
 
 ### Dec 2026 · 7-Asset × 9-Engine Small-Account Championship (`1,043,423` Real M5 Bars)
 
@@ -158,8 +159,8 @@ Full machine-readable benchmark & discrete account curves → **[`docs/research/
 
 | Verification Tier | Current Evidence |
 |---|---|
-| **Offline-Verified** | **`188` automated tests** (`pytest -q`), strict `mypy src` (`26 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 risk gates, Auto-Evolution settlement, dual rollback, anti-turtle capture veto, and `research_lab` exports |
-| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, `demo-reconcile`, bounded `demo-smoke`, continuous `24×5` EUR/USD tick & Tier-1 macro SQLite accumulation (`Nov 11–present`), and Strategy v5 forward Demo execution |
+| **Offline-Verified** | **`200` automated tests** (`pytest -q`), strict `mypy src` (`30 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 & v3 multi-asset hard risk (`PortfolioHardRiskEngine`, `Margin-Clamp`, `$220` Gold Ladder), Track A/B orchestration, Qullamaggie exits, Auto-Evolution settlement, dual rollback, and `research_lab` exports |
+| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, **4-symbol concurrent `.NET 6` bridge (`EURUSD`, `NAS100`, `USDJPY`, `XAUUSD` @ `0.1s`)**, `v3-multi-asset.sqlite` Phase 1 live execution on Demo `#5298703` (`$168.70`), `demo-reconcile`, continuous `24×5` tick & Tier-1 macro capture (`Nov 11–present`), and live `v3_runtime` Dashboard sync |
 | **Autonomous Evolution** | Cloud `eventlens-evolution.timer` (`30m` settlement, `-1.0x / -1.25x` T3 miss penalties, `>= 40%` capture veto, `6`-cluster/`48h` Meta-Optimizer Arena, `active_strategy.json` hot-reload, and `2`-loss / `-1.5` score rollback guard) |
 | **Hard-Blocked** | Real-money Live broker endpoints and accounts (`!Account.IsLive` enforced in code & execution bridge) |
 
@@ -179,12 +180,12 @@ Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) a
 
 ### 4-Milestone Rollout & Demo-First Promotion Gate
 
-| Milestone | Scope | Gate / Deliverable |
+| Milestone | Scope | Status / Deliverable |
 |---|---|---|
-| **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff) and replace fixed `v5.1` (`14p/25p/+11/6p`) with `1.5×ATR` + `QM_Full10E`/`Split10E` | Deployable immediately after operator sign-off |
-| **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, `Margin-Clamp`, and `CapitalLadderPolicy` | `pytest`, `mypy`, and 2yr discrete replay parity |
-| **M3 · Track B Gold + Multi-Asset Dashboard** | Ship `structural_orb.py` (`XAUUSD`), `NAS100`/`USDJPY` routing, and live Capital Ladder dashboard gauges | Deployed to `$160 USD` Belgium Demo VM |
-| **M4 · `$125` Live Promotion Gate** | Require **`>= 30` closed Demo trades (or 6 weeks)** with `100%` `ClosingDealId` reconciliation, slippage `<= 1.5x` model, and `PF > 1.15` | Only then may operator fund a separate **`125 USD` Live Phase 1** account |
+| **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff), exclude non-FX wraps from anti-turtle rollback, and add `qullamaggie.py` (`1.5×ATR` + `+1R` BE / Split / `M15 EMA`) | **✅ Live on Demo VM** (`fb2f402`, `132888f`) |
+| **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, causal M5/M15/H1 bar/ATR/EMA builders, `Margin-Clamp`, `CapitalLadderPolicy`, and `PortfolioHardRiskEngine` | **✅ Live on Demo VM** (`fb2f402`, 4 symbols @ `0.1s`) |
+| **M3 · Multi-Asset Orchestrator, Track B Gold & Live Dashboard** | Ship `v3_orchestrator.py`, `structural_orb.py` (`XAUUSD`), `macro_router.py` (`NAS100`/`USDJPY`/`EURUSD`), multi-symbol Demo broker orders, legacy review dedup unblock, and live `v3_runtime` Dashboard panel | **✅ Live on Demo VM** (`c5b0796`, `18a4e6c`, `#5298703`) |
+| **M4 · `$125` Live Promotion Gate** | Require **`>= 30` closed Demo trades (or 6 weeks)** with `100%` `ClosingDealId` reconciliation, slippage `<= 1.5x` model, and `PF > 1.15` | **⏳ Active Forward Validation** (Phase 1 `$168.70` Demo) |
 
 <details>
 <summary><strong>Historical Archive · Completed Blueprint v2 (Stages 0–4, Nov 25 – Dec 5, 2026)</strong></summary>
@@ -207,7 +208,7 @@ Monitor live equity, open/closed Demo positions, triggering news catalysts, Chai
 - **Hosted Live Dashboard, Chart Lab & v3 Lab:** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
 - **Stage A Colab Quant & Reward Lab:** **[Open in Google Colab ↗](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)** (`notebooks/stage_a_quant_reward_lab.ipynb`)
 - **Project Visual Overview:** **[https://lohis-aimbot.github.io/eventlens/](https://lohis-aimbot.github.io/eventlens/)**
-- **4 Interactive Tabs:** **Tab 1 `Live Intelligence`** (positions, Auto-Evolution Scoreboard & inline 3-tab feedback drawer), **Tab 2 `Performance & Ledger`**, **Tab 3 `Chart Lab`** (`M5/M15/H1`, 3-tier setups, manual `Buy/Sell/Avoid` tags & `±60m` attribution), and **Tab 4 `v3 Lab & Ladder`** (live Demo equity mapped onto the `$35–$220–$600` Capital Ladder, `late_ny` FOMC bug tracker, 7-asset friction matrix & `$125/$160` stress-test selector)—with **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
+- **4 Interactive Tabs:** **Tab 1 `Live Intelligence`** (positions, Auto-Evolution Scoreboard & inline 3-tab feedback drawer), **Tab 2 `Performance & Ledger`**, **Tab 3 `Chart Lab`** (`M5/M15/H1`, 3-tier setups, manual `Buy/Sell/Avoid` tags & `±60m` attribution), and **Tab 4 `v3 Lab & Ladder`** (live Demo equity mapped onto the `$35–$220–$600` Capital Ladder, live `v3_runtime` portfolio risk meter `x.x% / 12.0%`, active Track A watchlines & Qullamaggie open legs, live `late_ny` FOMC whitelist badge, 7-asset friction matrix & `$125/$160` stress-test selector)—with **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
 
 ---
 
@@ -223,7 +224,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# Run full quality & test gate (CI parity: 188 tests)
+# Run full quality & test gate (CI parity: 200 tests)
 ruff check .
 ruff format --check .
 mypy src
@@ -264,7 +265,7 @@ Headless `24×5` Linux provisioning & Docker `.NET 6` bridge runbook → **[docs
 ## 7. Repository Map & Documentation
 
 <details>
-<summary><strong>Repository structure (verified 26 source files &amp; deployment tree)</strong></summary>
+<summary><strong>Repository structure (verified 30 source files &amp; deployment tree)</strong></summary>
 
 ```text
 eventlens/
@@ -286,19 +287,23 @@ eventlens/
 │   │   └── events.py                Source & filter contracts
 │   └── trading/
 │       ├── agent.py                 SinglePassTradingAgent (single-pass-agent-v5.0 + hot-reload prompt)
-│       ├── portfolio.py             Target sizing & q-dependent risk budgets
-│       ├── risk.py                  DeterministicHardRiskEngine (session, 5m/4h HTF, --kill-switch)
+│       ├── portfolio.py             Target sizing, q-dependent budgets & Margin-Clamp quantizer
+│       ├── risk.py                  DeterministicHardRiskEngine, CapitalLadderPolicy & PortfolioHardRiskEngine
+│       ├── qullamaggie.py           Dynamic 1.5xATR stops, +1R BE, Split, Free-Roll Pyramid & M15 EMA exits
+│       ├── structural_orb.py        Track B XAU/USD NY 09:30–09:45 15m-ORB + H1 EMA(20) filter
+│       ├── macro_router.py          Track A Gemini 4 macro router -> NAS100 / USDJPY / EURUSD watchlines
+│       ├── v3_orchestrator.py       Durable SQLite MultiAssetV3Orchestrator (Track A/B + Qullamaggie loop)
 │       ├── execution.py             SQLiteShadowLedger & model-free T2 pip SL/TP/trailing
-│       └── ctrader_cli_broker.py    ClosingDealId-verified CLI Demo execution (!Account.IsLive)
-├── ctrader/EventLensCliBridge/      .NET 6 cBot (cTrader.Automate 1.0.21) + packages.lock.json
+│       └── ctrader_cli_broker.py    Multi-symbol fractional ClosingDealId-verified CLI Demo execution (!IsLive)
+├── ctrader/EventLensCliBridge/      Multi-symbol .NET 6 cBot (cTrader.Automate 1.0.21) + packages.lock.json
 ├── deploy/gcp/                      Ubuntu 24.04 setup, Docker compose, watchdog, evolution timer & units
 ├── docs/
 │   ├── blueprint-v3-multi-asset.md / _CN.md Multi-Asset Small-Account Blueprint v3 ($160 Demo -> $125 Live)
 │   ├── blueprint-v2.md / _CN.md     Signed-off Commander Blueprint v2 (Stages 0-4)
-│   ├── dashboard/                   Live bilingual PWA Web Dashboard, Evolution Scoreboard & Chart Lab
+│   ├── dashboard/                   Live bilingual PWA Web Dashboard, Evolution Scoreboard, Chart Lab & v3 Lab
 │   └── research/                    2-yr multi-asset & Gemini 4 benchmarks, audits & FOMC studies
 ├── configs/ & notebooks/            Stage A Colab Quant & Reward Lab + diagnostic notebooks
-└── tests/                           188 unit, protocol, integration, cloud-audit & auto-evolution tests
+└── tests/                           200 unit, protocol, integration, cloud-audit, v3 multi-asset & evolution tests
 ```
 </details>
 

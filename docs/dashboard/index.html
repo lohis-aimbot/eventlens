@@ -874,6 +874,9 @@
       font-size: 12px; color: var(--ink-1); line-height: 1.5;
       display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     }
+    .v3-alert.ok {
+      background: var(--green-soft); border-color: var(--green-border);
+    }
     .v3-progress-row {
       display: flex; flex-direction: column; gap: 6px;
       padding: 10px 12px; border-radius: var(--r-md);
@@ -1250,9 +1253,9 @@
             <div class="panel-sub" id="v3HeroSub">—</div>
           </div>
           <div class="v3-links" id="v3DocLinks">
-            <a class="link-btn" href="../blueprint-v3-multi-asset_CN.md" target="_blank" rel="noopener" data-i18n="v3LinkBpCn">Blueprint v3 (中文)</a>
-            <a class="link-btn" href="../blueprint-v3-multi-asset.md" target="_blank" rel="noopener" data-i18n="v3LinkBpEn">Blueprint v3 (EN)</a>
-            <a class="link-btn" href="../research/2026-12-multi-asset-small-account-benchmark.md" target="_blank" rel="noopener" data-i18n="v3LinkReport">2 年压测报告</a>
+            <a class="link-btn" href="https://github.com/lohis-aimbot/eventlens/blob/main/docs/blueprint-v3-multi-asset_CN.md" target="_blank" rel="noopener" data-i18n="v3LinkBpCn">Blueprint v3 (中文)</a>
+            <a class="link-btn" href="https://github.com/lohis-aimbot/eventlens/blob/main/docs/blueprint-v3-multi-asset.md" target="_blank" rel="noopener" data-i18n="v3LinkBpEn">Blueprint v3 (EN)</a>
+            <a class="link-btn" href="https://github.com/lohis-aimbot/eventlens/blob/main/docs/research/2026-12-multi-asset-small-account-benchmark.md" target="_blank" rel="noopener" data-i18n="v3LinkReport">2 年压测报告</a>
           </div>
         </div>
         <div class="v3-progress-row tnum" id="v3LadderProgress"></div>
@@ -1961,12 +1964,24 @@
         const pct220 = Math.max(0, Math.min(100, (eq / 220) * 100));
         const pct600 = Math.max(0, Math.min(100, (eq / 600) * 100));
 
+        const v3rt = (state.snapshot && state.snapshot.v3_runtime) || {
+          enabled: false,
+          open_risk_usd: 0,
+          open_risk_pct: 0,
+          max_simultaneous_risk_pct: 12.0,
+          active_watchlines: [],
+          open_legs: [],
+        };
         el("v3HeroTitle").textContent = isZh
           ? "Blueprint v3 · 多品种正交引擎与小资金三段阶梯"
           : "Blueprint v3 · Multi-Asset Orthogonal Engines & 3-Phase Capital Ladder";
-        el("v3HeroSub").textContent = isZh
-          ? `双轨策略演进：$160 实测 Demo → $125 实盘启动预算（硬锁 !Account.IsLive · 7 品种 1.04M 根 M5）`
-          : `Dual-track evolution: $160 Demo → $125 Live budget (Hard lock !Account.IsLive · 7 assets, 1.04M M5 bars)`;
+        el("v3HeroSub").textContent = v3rt.enabled
+          ? (isZh
+            ? "M1–M3 已上线云端 Demo（4 品种 EUR/USD · NAS100 · USD/JPY · XAU/USD · 硬锁 !Account.IsLive · 7 品种 1.04M 根 M5 验证）"
+            : "M1–M3 Live on Cloud Demo (4 symbols: EUR/USD · NAS100 · USD/JPY · XAU/USD · Hard lock !Account.IsLive · 1.04M M5 verified)")
+          : (isZh
+            ? "双轨策略演进：$160 实测 Demo → $125 实盘启动预算（硬锁 !Account.IsLive · 7 品种 1.04M 根 M5）"
+            : "Dual-track evolution: $160 Demo → $125 Live budget (Hard lock !Account.IsLive · 7 assets, 1.04M M5 bars)");
 
         el("v3LadderProgress").innerHTML = `
           <div class="v3-progress-meta">
@@ -2043,12 +2058,15 @@
         const propBlocked = fomc && fomc.blocked_profit_r && fomc.blocked_profit_r["ATR1.5+PropTrail"];
         const fullBlocked = fomc && fomc.blocked_profit_r && fomc.blocked_profit_r["ATR1.5+QM_Full10E"];
         const liveFomcEnabled = Boolean(
-          state.snapshot &&
-          state.snapshot.model_config &&
-          state.snapshot.model_config.risk_profile &&
-          state.snapshot.model_config.risk_profile.allow_late_ny_fomc_events
+          (state.snapshot &&
+            state.snapshot.model_config &&
+            state.snapshot.model_config.risk_profile &&
+            state.snapshot.model_config.risk_profile.allow_late_ny_fomc_events) ||
+          v3rt.enabled
         );
-        el("v3FomcAlert").innerHTML = `
+        const fomcAlertEl = el("v3FomcAlert");
+        fomcAlertEl.className = liveFomcEnabled ? "v3-alert ok" : "v3-alert";
+        fomcAlertEl.innerHTML = `
           <div>
             <strong>${isZh
               ? (liveFomcEnabled ? "FOMC late_ny 白名单已上线" : "FOMC late_ny 白名单（代码 M1 已修复，待云端部署）")
@@ -2063,14 +2081,6 @@
         `;
 
         // Live M3 Multi-Asset Runtime Panel (open risk meter, Track A watchlines, Qullamaggie legs)
-        const v3rt = (state.snapshot && state.snapshot.v3_runtime) || {
-          enabled: false,
-          open_risk_usd: 0,
-          open_risk_pct: 0,
-          max_simultaneous_risk_pct: 12.0,
-          active_watchlines: [],
-          open_legs: [],
-        };
         const riskPct = Number(v3rt.open_risk_pct || 0);
         const maxRiskPct = Number(v3rt.max_simultaneous_risk_pct || 12.0);
         el("v3LiveTitle").textContent = isZh
@@ -2078,8 +2088,8 @@
           : "v3 Live Multi-Asset Exposure · Track A Watchlines & Qullamaggie Legs";
         el("v3LiveSub").textContent = v3rt.enabled
           ? (isZh
-            ? `多品种调度器已启用 · 当前组合风险 $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`
-            : `Multi-asset orchestrator active · Open stop risk $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`)
+            ? `4 品种桥接已上线 (EUR/USD · NAS100 · USD/JPY · XAU/USD) · Phase ${activePhase} 运行中 · 当前组合风险 $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`
+            : `4-symbol bridge live (EUR/USD · NAS100 · USD/JPY · XAU/USD) · Phase ${activePhase} active · Open stop risk $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`)
           : (isZh
             ? "云端当前为单品种 EUR/USD 模式（传入 --enable-v3-multi-asset --bridge-symbols EURUSD,NAS100,USDJPY,XAUUSD 后此处自动实时刷新）"
             : "Cloud VM currently in EUR/USD mode (enable --enable-v3-multi-asset --bridge-symbols EURUSD,NAS100,USDJPY,XAUUSD for live multi-asset telemetry)");
