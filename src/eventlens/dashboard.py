@@ -1417,6 +1417,12 @@ def build_dashboard_snapshot(
             else f"{SINGLE_PASS_PROMPT_VERSION}+{evo_ver}"
         )
 
+        from .trading.risk import CapitalLadderPolicy
+
+        raw_eq = account.get("equity_usd")
+        ladder_eq = Decimal(str(raw_eq)) if raw_eq is not None else Decimal("163.82")
+        ladder_status = CapitalLadderPolicy().evaluate_tier(ladder_eq)
+
         return {
             "schema_version": DASHBOARD_SCHEMA_VERSION,
             "generated_at": datetime.now(UTC).isoformat(),
@@ -1433,6 +1439,7 @@ def build_dashboard_snapshot(
                     "max_holding_seconds": int(evo_params.get("max_holding_seconds", 14400)),
                     "entry_cutoff_minutes_before_close": 120,
                     "allowed_entry_sessions": ["london", "overlap"],
+                    "allow_late_ny_fomc_events": True,
                     "max_same_direction_chase_5m_pips": float(
                         evo_params.get("max_same_direction_chase_5m_pips", 4.0)
                     ),
@@ -1443,6 +1450,18 @@ def build_dashboard_snapshot(
                     "max_daily_loss_usd": 8.0,
                     "max_risk_per_trade_pct": 2.0,
                 },
+            },
+            "capital_ladder": {
+                "policy_version": "capital-ladder-v3",
+                "equity_usd": float(ladder_status.equity_usd),
+                "phase": ladder_status.phase,
+                "risk_per_trade_pct": float(ladder_status.risk_per_trade_pct * Decimal("100")),
+                "unlocked_instruments": list(ladder_status.unlocked_instruments),
+                "xauusd_unlocked": ladder_status.xauusd_unlocked,
+                "pyramid_enabled": ladder_status.pyramid_enabled,
+                "exit_mode": ladder_status.exit_mode,
+                "distance_to_phase2_usd": float(ladder_status.distance_to_phase2_usd),
+                "distance_to_phase3_usd": float(ladder_status.distance_to_phase3_usd),
             },
             "evolution": evo_summary,
             "account": account,

@@ -21,8 +21,11 @@ def _safe_lstat_mtime_ns(path: Path) -> int:
 class DirectoryTail:
     """Ignore preexisting files; reject truncation/replacement rather than replaying them."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *, max_active_files: int = 4) -> None:
+        if max_active_files < 1:
+            raise ValueError("max_active_files must be >= 1")
         self.directory = directory.resolve()
+        self.max_active_files = max_active_files
         self.ignored = set(self.directory.glob("quotes-*.jsonl"))
         self.files: dict[Path, tuple[int, int, bytes]] = {}
 
@@ -49,7 +52,7 @@ class DirectoryTail:
                     "Quote file replaced, linked or truncated; restart with a new bridge run"
                 )
             # Evict older drained session files superseded by newer rotated files before enforcing cap.
-            if len(self.files) >= 4 and path not in self.files:
+            if len(self.files) >= self.max_active_files and path not in self.files:
                 for old_path in sorted(
                     list(self.files.keys()),
                     key=lambda p: (_safe_lstat_mtime_ns(p), p.name),
@@ -71,10 +74,10 @@ class DirectoryTail:
                     ):
                         self.files.pop(old_path, None)
                         self.ignored.add(old_path)
-                        if len(self.files) < 4:
+                        if len(self.files) < self.max_active_files:
                             break
             # Bound each read and the total number of active files; no directory-wide bulk import.
-            if len(self.files) >= 4 and path not in self.files:
+            if len(self.files) >= self.max_active_files and path not in self.files:
                 raise ValueError("Too many new bridge files")
             with path.open("rb") as file:
                 file.seek(offset)
@@ -103,7 +106,7 @@ class DirectoryTail:
 
 
 class DemoQuoteCollector:
-    """Validate a fresh Demo handshake; old/backtest/live/unknown sessions never emit quotes."""
+    """Validate fresh Demo handshakes; old/backtest/live/unlisted-symbol sessions never emit quotes."""
 
     def __init__(
         self,
@@ -113,13 +116,47 @@ class DemoQuoteCollector:
         allow_multiple_sessions: bool = False,
         allow_unclean_session_rollover: bool = False,
         max_start_handshake_age_seconds: float = 10.0,
+        allowed_symbols: frozenset[str] = frozenset({"EURUSD"}),
     ) -> None:
+        if not allowed_symbols:
+            raise ValueError("allowed_symbols must be non-empty")
         self.store, self.started = store, utc(watch_started_at)
         self.allow_multiple_sessions = allow_multiple_sessions
         self.allow_unclean_session_rollover = allow_unclean_session_rollover
         self.max_start_handshake_age_seconds = max_start_handshake_age_seconds
-        self.session: BridgeStart | None = None
-        self.stopped = False
+        self.allowed_symbols = frozenset(sym.strip().upper() for sym in allowed_symbols)
+        self._session: BridgeStart | None = None
+        self._stopped = False
+        self._sessions_by_id: dict[str, BridgeStart] = {}
+        self._active_by_symbol: dict[str, BridgeStart] = {}
+        self._stopped_ids: set[str] = set()
+
+    @property
+    def session(self) -> BridgeStart | None:
+        return self._session
+
+    @session.setter
+    def session(self, value: BridgeStart | None) -> None:
+        self._session = value
+        if value is not None:
+            sid = str(value.session_id)
+            self._sessions_by_id[sid] = value
+            self._active_by_symbol[value.symbol] = value
+            self._stopped_ids.discard(sid)
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    @stopped.setter
+    def stopped(self, value: bool) -> None:
+        self._stopped = bool(value)
+        if self._session is not None:
+            sid = str(self._session.session_id)
+            if self._stopped:
+                self._stopped_ids.add(sid)
+            else:
+                self._stopped_ids.discard(sid)
 
     def accept(self, raw: str, received: datetime) -> str:
         received = utc(received)
@@ -139,23 +176,27 @@ class DemoQuoteCollector:
                     if obj.get(field) is not None and not isinstance(obj.get(field), str):
                         raise ValueError("Bridge symbol metadata decimals must be strings")
                 start = BridgeStart.model_validate(obj)
+                if start.symbol not in self.allowed_symbols:
+                    raise ValueError(f"Bridge symbol {start.symbol} is not in allowed_symbols")
+                sid = str(start.session_id)
+                prior = self._active_by_symbol.get(start.symbol)
+                prior_stopped = prior is None or str(prior.session_id) in self._stopped_ids
                 if (
-                    self.session is not None
+                    prior is not None
                     and self.allow_multiple_sessions
                     and self.allow_unclean_session_rollover
-                    and not self.stopped
-                    and str(start.session_id) != str(self.session.session_id)
-                    and start.started_at >= self.session.started_at
+                    and not prior_stopped
+                    and sid != str(prior.session_id)
+                    and start.started_at >= prior.started_at
                 ):
                     self.store.mark_session_superseded(
-                        str(self.session.session_id),
+                        str(prior.session_id),
                         received,
                         reason="superseded_by_new_bridge_start",
                     )
-                    self.stopped = True
-                if self.session is not None and (
-                    not self.allow_multiple_sessions or not self.stopped
-                ):
+                    self._stopped_ids.add(str(prior.session_id))
+                    prior_stopped = True
+                if prior is not None and (not self.allow_multiple_sessions or not prior_stopped):
                     raise ValueError("Only one fresh bridge session per watch is allowed")
                 if (
                     not self.started <= start.started_at <= received
@@ -164,28 +205,37 @@ class DemoQuoteCollector:
                     or received > start.started_at + timedelta(seconds=start.duration_seconds)
                 ):
                     raise ValueError("Bridge must start after the watcher, with a fresh handshake")
-                if not self.store.has_session(str(start.session_id)):
+                if not self.store.has_session(sid):
                     self.store.start(start, received, basis="live_poll")
+                self._sessions_by_id[sid] = start
+                self._active_by_symbol[start.symbol] = start
+                self._stopped_ids.discard(sid)
                 self.session = start
                 self.stopped = False
                 return "start"
+            raw_sid = obj.get("session_id")
             if (
-                self.session is None
-                or self.stopped
-                or obj.get("session_id") != str(self.session.session_id)
+                not isinstance(raw_sid, str)
+                or raw_sid not in self._sessions_by_id
+                or raw_sid in self._stopped_ids
             ):
                 raise ValueError("Unknown or closed bridge session")
+            sess = self._sessions_by_id[raw_sid]
             if kind == "quote":
                 if not isinstance(obj.get("bid"), str) or not isinstance(obj.get("ask"), str):
                     raise ValueError("Bridge prices must be decimal strings")
                 quote = BridgeQuote.model_validate(obj)
+                if quote.symbol not in self.allowed_symbols or quote.symbol != sess.symbol:
+                    raise ValueError("Quote symbol does not match active bridge session")
                 if received - quote.source_at > timedelta(seconds=5):
                     raise ValueError("Quote was already stale at Python receipt")
                 self.store.record(quote, received, raw)
                 return "quote"
             if kind == "stop":
                 self.store.stop(BridgeStop.model_validate(obj), received)
-                self.stopped = True
+                self._stopped_ids.add(raw_sid)
+                if self.session is not None and str(self.session.session_id) == raw_sid:
+                    self.stopped = True
                 return "stop"
             raise ValueError("Unknown bridge message kind")
         except (ValueError, TypeError) as exc:

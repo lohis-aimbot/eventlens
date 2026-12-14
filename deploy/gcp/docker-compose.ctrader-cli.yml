@@ -72,6 +72,7 @@ services:
       - "--ReconcileIntervalSeconds=15"
       - "--MaxDisconnectSeconds=90"
       - "--MaxIdleTickSeconds=1200"
+      - "--SymbolsCsv=${CTRADER_BRIDGE_SYMBOLS:-}"
     logging:
       driver: json-file
       options:

@@ -58,6 +58,40 @@ namespace cAlgo.Robots
         [Parameter("Max open-market tick stall seconds (0=disable)", DefaultValue = 1200, MinValue = 0, MaxValue = 7200)]
         public int MaxIdleTickSeconds { get; set; } = 1200;
 
+        [Parameter("Symbols CSV (blank=chart symbol only; allowlist: EURUSD,NAS100,USDJPY,XAUUSD)", DefaultValue = "")]
+        public string SymbolsCsv { get; set; } = "";
+
+        private static readonly HashSet<string> SupportedSymbols =
+            new HashSet<string>(StringComparer.Ordinal) { "EURUSD", "NAS100", "USDJPY", "XAUUSD" };
+
+        private sealed class ExtraSymbolFeed
+        {
+            public string SymbolName { get; init; } = string.Empty;
+            public cAlgo.API.Internals.Symbol SymbolObj { get; init; } = null!;
+            public Ticks Ticks { get; init; } = null!;
+            public StreamWriter? QuoteWriter { get; set; }
+            public string QuoteSessionId { get; set; } = string.Empty;
+            public Stopwatch SessionElapsed { get; } = new Stopwatch();
+            public DateTime LastTickTime { get; set; } = DateTime.MinValue;
+            public DateTime PendingTime { get; set; }
+            public double PendingBid { get; set; }
+            public double PendingAsk { get; set; }
+            public bool HasPending { get; set; }
+            public bool LastEmittedPositiveSpread { get; set; }
+            public double LastEmittedBid { get; set; }
+            public double LastEmittedAsk { get; set; }
+            public long LastSample { get; set; } = -10000;
+            public long Sequence { get; set; }
+            public long RawTicks { get; set; }
+            public long RawZeroSpreadTicks { get; set; }
+            public long SymbolMismatchTicks { get; set; }
+        }
+
+        private readonly HashSet<string> _activeSymbols =
+            new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ExtraSymbolFeed> _extraFeeds =
+            new Dictionary<string, ExtraSymbolFeed>(StringComparer.Ordinal);
+
         private StreamWriter? _quoteWriter;
         private StreamWriter? _execWriter;
         private Ticks? _ticks;
@@ -121,11 +155,18 @@ namespace cAlgo.Robots
 
             LoadIntentJournal();
 
+            if (!InitializeConfiguredSymbols())
+                return;
+
             _ticks = MarketData.GetTicks(SymbolName);
             if (_ticks.Count > 0)
                 _lastTickTime = DateTime.SpecifyKind(_ticks.LastTick.Time, DateTimeKind.Utc);
 
             OpenNewQuoteSession();
+            foreach (var feed in _extraFeeds.Values)
+            {
+                OpenExtraQuoteSession(feed);
+            }
             _enabled = true;
             _disconnectElapsed.Reset();
             _idleTickElapsed.Restart();
@@ -133,13 +174,206 @@ namespace cAlgo.Robots
             EmitReconcileSnapshot("startup");
             Timer.Start(TimeSpan.FromMilliseconds(50));
             Print(
-                "EVENTLENS_CLI_BRIDGE|started|bridge_session={0}|quote_session={1}|symbol={2}|demo_orders={3}|expected_account={4}|rotation_s={5}",
+                "EVENTLENS_CLI_BRIDGE|started|bridge_session={0}|quote_session={1}|symbol={2}|symbols={3}|demo_orders={4}|expected_account={5}|rotation_s={6}",
                 _bridgeSessionId,
                 _quoteSessionId,
                 SymbolName,
+                string.Join(",", _activeSymbols.OrderBy(s => s, StringComparer.Ordinal)),
                 AllowDemoOrders ? "enabled" : "disabled",
                 _expectedDemoAccountNumber,
                 RotationIntervalSeconds);
+        }
+
+        private bool InitializeConfiguredSymbols()
+        {
+            _activeSymbols.Clear();
+            _extraFeeds.Clear();
+            _activeSymbols.Add(SymbolName);
+
+            var rawCsv = (SymbolsCsv ?? string.Empty).Trim();
+            if (rawCsv.Length == 0)
+                return true;
+
+            foreach (var token in rawCsv.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var sym = token.Trim().ToUpperInvariant();
+                if (sym.Length == 0)
+                    continue;
+                if (!SupportedSymbols.Contains(sym))
+                {
+                    var reason = "unsupported_bridge_symbol:" + sym;
+                    Print("EVENTLENS_CLI_BRIDGE|refused|stage=symbols_init|reason={0}", reason);
+                    TryWriteRefusalEvent("symbols_init", reason);
+                    _safetyRefused = true;
+                    _enabled = false;
+                    Timer.Stop();
+                    Stop();
+                    return false;
+                }
+                if (sym == SymbolName || _extraFeeds.ContainsKey(sym))
+                    continue;
+
+                var symObj = Symbols.GetSymbol(sym);
+                if (symObj == null || symObj.PipSize <= 0)
+                {
+                    var reason = "symbol_unavailable_on_broker:" + sym;
+                    Print("EVENTLENS_CLI_BRIDGE|refused|stage=symbols_init|reason={0}", reason);
+                    TryWriteRefusalEvent("symbols_init", reason);
+                    _safetyRefused = true;
+                    _enabled = false;
+                    Timer.Stop();
+                    Stop();
+                    return false;
+                }
+                var ticks = MarketData.GetTicks(sym);
+                var feed = new ExtraSymbolFeed
+                {
+                    SymbolName = sym,
+                    SymbolObj = symObj,
+                    Ticks = ticks,
+                    LastTickTime = ticks.Count > 0
+                        ? DateTime.SpecifyKind(ticks.LastTick.Time, DateTimeKind.Utc)
+                        : DateTime.MinValue
+                };
+                _extraFeeds[sym] = feed;
+                _activeSymbols.Add(sym);
+            }
+            return true;
+        }
+
+        private void OpenExtraQuoteSession(ExtraSymbolFeed feed)
+        {
+            CloseExtraQuoteSession(feed);
+            feed.QuoteSessionId = Guid.NewGuid().ToString();
+            feed.Sequence = 0;
+            feed.RawTicks = 0;
+            feed.RawZeroSpreadTicks = 0;
+            feed.SymbolMismatchTicks = 0;
+            feed.LastSample = -10000;
+
+            var quotePath = Path.Combine(_resolvedBridgeDir, "quotes-" + feed.SymbolName + "-" + feed.QuoteSessionId + ".jsonl");
+            feed.QuoteWriter = new StreamWriter(
+                new FileStream(quotePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read),
+                new UTF8Encoding(false))
+            {
+                AutoFlush = true
+            };
+            feed.QuoteWriter.WriteLine(JsonSerializer.Serialize(new
+            {
+                version = 1,
+                kind = "start",
+                session_id = feed.QuoteSessionId,
+                account_mode = "demo",
+                running_mode = "realtime",
+                symbol = feed.SymbolName,
+                started_at = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                sample_interval_ms = SampleIntervalMilliseconds,
+                duration_seconds = RotationIntervalSeconds,
+                digits = feed.SymbolObj.Digits,
+                pip_size = feed.SymbolObj.PipSize.ToString("R", CultureInfo.InvariantCulture),
+                commission = feed.SymbolObj.Commission.ToString("R", CultureInfo.InvariantCulture),
+                commission_type = feed.SymbolObj.CommissionType.ToString()
+            }));
+            feed.SessionElapsed.Restart();
+        }
+
+        private void CloseExtraQuoteSession(ExtraSymbolFeed feed)
+        {
+            if (feed.QuoteWriter == null)
+                return;
+            try
+            {
+                FlushExtraPendingIfDue(feed, true);
+                feed.QuoteWriter.WriteLine(JsonSerializer.Serialize(new
+                {
+                    version = 1,
+                    kind = "stop",
+                    session_id = feed.QuoteSessionId,
+                    stopped_at = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                    quotes = feed.Sequence,
+                    raw_ticks = feed.RawTicks,
+                    raw_zero_spread_ticks = feed.RawZeroSpreadTicks,
+                    symbol_mismatch_ticks = feed.SymbolMismatchTicks,
+                    throttled_ticks = feed.RawTicks - feed.Sequence
+                }));
+            }
+            finally
+            {
+                feed.QuoteWriter.Dispose();
+                feed.QuoteWriter = null;
+            }
+        }
+
+        private void PollExtraSymbolFeeds()
+        {
+            foreach (var feed in _extraFeeds.Values)
+            {
+                if (feed.SessionElapsed.Elapsed.TotalSeconds >= RotationIntervalSeconds)
+                    OpenExtraQuoteSession(feed);
+
+                if (feed.Ticks.Count > 0)
+                {
+                    var tick = feed.Ticks.LastTick;
+                    if (tick.Bid > 0 && tick.Ask >= tick.Bid &&
+                        !double.IsNaN(tick.Bid) && !double.IsNaN(tick.Ask) &&
+                        !double.IsInfinity(tick.Bid) && !double.IsInfinity(tick.Ask))
+                    {
+                        var tickTime = DateTime.SpecifyKind(tick.Time, DateTimeKind.Utc);
+                        if (tickTime > feed.LastTickTime)
+                        {
+                            feed.LastTickTime = tickTime;
+                            feed.RawTicks++;
+                            if (tick.Ask == tick.Bid)
+                                feed.RawZeroSpreadTicks++;
+                            if (Math.Abs(feed.SymbolObj.Bid - tick.Bid) > 1e-9 ||
+                                Math.Abs(feed.SymbolObj.Ask - tick.Ask) > 1e-9)
+                                feed.SymbolMismatchTicks++;
+                            feed.PendingTime = tickTime;
+                            feed.PendingBid = tick.Bid;
+                            feed.PendingAsk = tick.Ask;
+                            feed.HasPending = true;
+                        }
+                    }
+                }
+                FlushExtraPendingIfDue(feed);
+            }
+        }
+
+        private void FlushExtraPendingIfDue(ExtraSymbolFeed feed, bool force = false)
+        {
+            if (!feed.HasPending || feed.QuoteWriter == null)
+                return;
+            var positiveSpread = feed.PendingAsk > feed.PendingBid;
+            var spreadStateChanged = positiveSpread != feed.LastEmittedPositiveSpread;
+            var priceChanged = Math.Abs(feed.PendingBid - feed.LastEmittedBid) > 1e-9 ||
+                               Math.Abs(feed.PendingAsk - feed.LastEmittedAsk) > 1e-9;
+            var effectiveInterval = Math.Min(SampleIntervalMilliseconds, 200);
+            if (!force && !priceChanged && !positiveSpread && !spreadStateChanged &&
+                feed.SessionElapsed.ElapsedMilliseconds - feed.LastSample < effectiveInterval)
+                return;
+
+            var now = DateTime.UtcNow;
+            feed.HasPending = false;
+            if (feed.PendingTime > now || (now - feed.PendingTime).TotalSeconds > 1.5)
+                return;
+
+            feed.LastSample = feed.SessionElapsed.ElapsedMilliseconds;
+            feed.LastEmittedPositiveSpread = positiveSpread;
+            feed.LastEmittedBid = feed.PendingBid;
+            feed.LastEmittedAsk = feed.PendingAsk;
+
+            feed.QuoteWriter.WriteLine(JsonSerializer.Serialize(new
+            {
+                version = 1,
+                kind = "quote",
+                session_id = feed.QuoteSessionId,
+                sequence = ++feed.Sequence,
+                symbol = feed.SymbolName,
+                source_at = feed.PendingTime.ToString("o", CultureInfo.InvariantCulture),
+                bridge_at = now.ToString("o", CultureInfo.InvariantCulture),
+                bid = feed.PendingBid.ToString("R", CultureInfo.InvariantCulture),
+                ask = feed.PendingAsk.ToString("R", CultureInfo.InvariantCulture)
+            }));
         }
 
         private string AccountCurrencyName => Account.Asset?.Name ?? string.Empty;
@@ -385,6 +619,10 @@ namespace cAlgo.Robots
             try
             {
                 CloseCurrentQuoteSession();
+                foreach (var feed in _extraFeeds.Values)
+                {
+                    CloseExtraQuoteSession(feed);
+                }
             }
             finally
             {
@@ -435,6 +673,7 @@ namespace cAlgo.Robots
                 OpenNewQuoteSession();
 
             FlushPendingIfDue();
+            PollExtraSymbolFeeds();
 
             // Always poll order-intents.jsonl so disabled/expired intents are deterministically rejected
             // immediately instead of remaining unconsumed until a future restart.
@@ -585,6 +824,14 @@ namespace cAlgo.Robots
             fs.Flush(true);
         }
 
+        private static object FormatVolumeUnits(double vol)
+        {
+            var rounded = Math.Round(vol);
+            if (Math.Abs(vol - rounded) <= 1e-9)
+                return (long)rounded;
+            return Math.Round(vol, 6);
+        }
+
         private static object SerializeHistoricalTrade(HistoricalTrade h)
         {
             return new
@@ -593,7 +840,7 @@ namespace cAlgo.Robots
                 broker_position_id = (long)h.PositionId,
                 symbol = h.SymbolName ?? string.Empty,
                 position_side = h.TradeType == TradeType.Buy ? "buy" : "sell",
-                volume_units = (long)Math.Round(h.VolumeInUnits),
+                volume_units = FormatVolumeUnits(h.VolumeInUnits),
                 entry_price = h.EntryPrice.ToString("R", CultureInfo.InvariantCulture),
                 closing_price = h.ClosingPrice.ToString("R", CultureInfo.InvariantCulture),
                 gross_profit_usd = h.GrossProfit.ToString("R", CultureInfo.InvariantCulture),
@@ -789,20 +1036,20 @@ namespace cAlgo.Robots
                     }
                 }
 
-                if (intentType == "market_order" && Positions.FindAll(label, SymbolName).Length > 0)
-                {
-                    RecordIntentJournal(clientIntentId, "terminal", "duplicate_ignored");
-                    WriteOrderEvent(clientIntentId, intentType, "duplicate_ignored", "duplicate_broker_label_exists");
-                    return;
-                }
-
                 var symbol = root.TryGetProperty("symbol", out var symEl)
-                    ? symEl.GetString() ?? string.Empty
+                    ? (symEl.GetString() ?? string.Empty).Trim().ToUpperInvariant()
                     : string.Empty;
-                if (symbol != SymbolName)
+                if (!_activeSymbols.Contains(symbol))
                 {
                     RecordIntentJournal(clientIntentId, "terminal", "rejected");
                     WriteOrderEvent(clientIntentId, intentType, "rejected", "symbol_mismatch");
+                    return;
+                }
+
+                if (intentType == "market_order" && Positions.FindAll(label, symbol).Length > 0)
+                {
+                    RecordIntentJournal(clientIntentId, "terminal", "duplicate_ignored");
+                    WriteOrderEvent(clientIntentId, intentType, "duplicate_ignored", "duplicate_broker_label_exists");
                     return;
                 }
 
@@ -833,19 +1080,19 @@ namespace cAlgo.Robots
 
                 if (intentType == "market_order")
                 {
-                    ExecuteMarketIntent(root, clientIntentId, label);
+                    ExecuteMarketIntent(root, clientIntentId, label, symbol);
                 }
                 else if (intentType == "close_position")
                 {
-                    ExecuteCloseIntent(root, clientIntentId);
+                    ExecuteCloseIntent(root, clientIntentId, symbol);
                 }
                 else if (intentType == "modify_protection")
                 {
-                    ExecuteModifyProtectionIntent(root, clientIntentId);
+                    ExecuteModifyProtectionIntent(root, clientIntentId, symbol);
                 }
                 else if (intentType == "cancel_pending_order")
                 {
-                    ExecuteCancelPendingIntent(root, clientIntentId);
+                    ExecuteCancelPendingIntent(root, clientIntentId, symbol);
                 }
                 else
                 {
@@ -889,9 +1136,12 @@ namespace cAlgo.Robots
             string label)
         {
             // Never blindly re-execute an in-flight intent after a crash.
+            var recSymbol = root.TryGetProperty("symbol", out var rsEl)
+                ? (rsEl.GetString() ?? SymbolName).Trim().ToUpperInvariant()
+                : SymbolName;
             if (intentType == "market_order")
             {
-                var openMatch = Positions.FirstOrDefault(p => p.SymbolName == SymbolName && p.Label == label);
+                var openMatch = Positions.FirstOrDefault(p => p.SymbolName == recSymbol && p.Label == label);
                 if (openMatch != null)
                 {
                     var units = (long)Math.Round(openMatch.VolumeInUnits);
@@ -938,7 +1188,7 @@ namespace cAlgo.Robots
                     : 0L;
                 if (posId > 0L)
                 {
-                    var stillOpen = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == SymbolName);
+                    var stillOpen = Positions.FirstOrDefault(p => p.Id == posId && _activeSymbols.Contains(p.SymbolName));
                     var remainingUnits = stillOpen == null ? 0L : (long)Math.Round(stillOpen.VolumeInUnits);
                     _intentInFlightOrigUnits.TryGetValue(clientIntentId, out var origUnits);
                     if (!_intentInFlightPriorDealIds.TryGetValue(clientIntentId, out var priorDeals))
@@ -979,10 +1229,12 @@ namespace cAlgo.Robots
             EmitReconcileSnapshot("unknown_in_flight:" + clientIntentId);
         }
 
-        private void ExecuteMarketIntent(JsonElement root, string clientIntentId, string label)
+        private void ExecuteMarketIntent(JsonElement root, string clientIntentId, string label, string symbol)
         {
             var side = root.TryGetProperty("side", out var sEl) ? sEl.GetString() : null;
-            var units = root.TryGetProperty("volume_units", out var uEl) && uEl.TryGetInt64(out var uVal) ? uVal : 0L;
+            var rawUnits = root.TryGetProperty("volume_units", out var uEl) && uEl.ValueKind == JsonValueKind.Number
+                ? uEl.GetDouble()
+                : 0.0;
             double? slPips = root.TryGetProperty("stop_loss_pips", out var slEl) && slEl.ValueKind == JsonValueKind.Number
                 ? slEl.GetDouble()
                 : null;
@@ -990,7 +1242,25 @@ namespace cAlgo.Robots
                 ? tpEl.GetDouble()
                 : null;
 
-            if ((side != "buy" && side != "sell") || units <= 0 || units % 1000 != 0)
+            var targetSym = Symbols.GetSymbol(symbol);
+            if (targetSym == null)
+            {
+                RecordIntentJournal(clientIntentId, "terminal", "rejected");
+                WriteOrderEvent(clientIntentId, "market_order", "rejected", "symbol_unavailable");
+                return;
+            }
+            var step = targetSym.VolumeInUnitsStep > 0 ? targetSym.VolumeInUnitsStep : 1000.0;
+            var minVol = targetSym.VolumeInUnitsMin > 0 ? targetSym.VolumeInUnitsMin : step;
+            var stepRatio = rawUnits / step;
+            var stepAligned = Math.Abs(stepRatio - Math.Round(stepRatio)) <= 1e-6;
+            if ((side != "buy" && side != "sell") || rawUnits < minVol || !stepAligned || double.IsNaN(rawUnits) || double.IsInfinity(rawUnits))
+            {
+                RecordIntentJournal(clientIntentId, "terminal", "rejected");
+                WriteOrderEvent(clientIntentId, "market_order", "rejected", "invalid_side_or_volume");
+                return;
+            }
+            var normalizedUnits = targetSym.NormalizeVolumeInUnits(rawUnits, RoundingMode.Down);
+            if (normalizedUnits < minVol)
             {
                 RecordIntentJournal(clientIntentId, "terminal", "rejected");
                 WriteOrderEvent(clientIntentId, "market_order", "rejected", "invalid_side_or_volume");
@@ -1012,15 +1282,16 @@ namespace cAlgo.Robots
                 account_currency = AccountCurrencyName,
                 client_intent_id = clientIntentId,
                 intent_type = "market_order",
+                symbol,
                 side,
-                requested_units = units,
+                requested_units = normalizedUnits,
                 filled_units = 0L,
                 status = "accepted",
                 broker_accept_only = true
             });
 
             var tradeType = side == "buy" ? TradeType.Buy : TradeType.Sell;
-            var res = ExecuteMarketOrder(tradeType, SymbolName, units, label, slPips, tpPips);
+            var res = ExecuteMarketOrder(tradeType, symbol, normalizedUnits, label, slPips, tpPips);
             if (!res.IsSuccessful || res.Position == null)
             {
                 RecordIntentJournal(clientIntentId, "terminal", "rejected");
@@ -1038,8 +1309,9 @@ namespace cAlgo.Robots
                     account_currency = AccountCurrencyName,
                     client_intent_id = clientIntentId,
                     intent_type = "market_order",
+                    symbol,
                     side,
-                    requested_units = units,
+                    requested_units = normalizedUnits,
                     filled_units = 0L,
                     status = "rejected",
                     error_code = res.Error?.ToString() ?? "broker_execution_failed"
@@ -1049,10 +1321,10 @@ namespace cAlgo.Robots
             }
 
             var pos = res.Position;
-            var filledUnits = (long)Math.Round(pos.VolumeInUnits);
+            var filledUnits = pos.VolumeInUnits;
             var slConfirmed = !slPips.HasValue || pos.StopLoss.HasValue;
             var tpConfirmed = !tpPips.HasValue || pos.TakeProfit.HasValue;
-            var status = filledUnits < units ? "partial" : "filled";
+            var status = filledUnits + 1e-9 < normalizedUnits ? "partial" : "filled";
 
             RecordIntentJournal(clientIntentId, "terminal", status);
             WriteExecEvent(new
@@ -1069,10 +1341,11 @@ namespace cAlgo.Robots
                 account_currency = AccountCurrencyName,
                 client_intent_id = clientIntentId,
                 intent_type = "market_order",
+                symbol,
                 side,
                 status,
                 broker_position_id = (long)pos.Id,
-                requested_units = units,
+                requested_units = normalizedUnits,
                 filled_units = filledUnits,
                 fill_price = pos.EntryPrice.ToString("R", CultureInfo.InvariantCulture),
                 stop_loss = pos.StopLoss?.ToString("R", CultureInfo.InvariantCulture),
@@ -1084,15 +1357,15 @@ namespace cAlgo.Robots
             EmitReconcileSnapshot("after_fill:" + clientIntentId);
         }
 
-        private void ExecuteCloseIntent(JsonElement root, string clientIntentId)
+        private void ExecuteCloseIntent(JsonElement root, string clientIntentId, string symbol)
         {
             var posId = root.TryGetProperty("broker_position_id", out var pEl) && pEl.TryGetInt64(out var pVal)
                 ? pVal
                 : 0L;
             var closeUnits = root.TryGetProperty("volume_units", out var uEl) &&
-                             uEl.ValueKind == JsonValueKind.Number && uEl.TryGetInt64(out var uVal)
-                ? uVal
-                : 0L;
+                             uEl.ValueKind == JsonValueKind.Number
+                ? uEl.GetDouble()
+                : 0.0;
 
             // Strictly close by explicit Position.Id; NEVER open an opposite hedging market order.
             if (posId <= 0)
@@ -1102,7 +1375,7 @@ namespace cAlgo.Robots
                 return;
             }
 
-            var pos = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == SymbolName);
+            var pos = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == symbol);
             if (pos == null)
             {
                 RecordIntentJournal(clientIntentId, "terminal", "rejected");
@@ -1120,6 +1393,7 @@ namespace cAlgo.Robots
                     account_currency = AccountCurrencyName,
                     client_intent_id = clientIntentId,
                     intent_type = "close_position",
+                    symbol,
                     broker_position_id = posId,
                     status = "rejected",
                     error_code = "position_not_found_or_already_closed"
@@ -1128,8 +1402,10 @@ namespace cAlgo.Robots
                 return;
             }
 
-            var origUnits = (long)Math.Round(pos.VolumeInUnits);
-            var targetCloseUnits = closeUnits > 0 && closeUnits < origUnits ? closeUnits : origUnits;
+            var origUnitsDbl = pos.VolumeInUnits;
+            var origUnits = (long)Math.Round(origUnitsDbl);
+            var targetCloseDbl = closeUnits > 0.0 && closeUnits + 1e-9 < origUnitsDbl ? closeUnits : origUnitsDbl;
+            var targetCloseUnits = (long)Math.Round(targetCloseDbl);
             var priorClosingDealIds = new HashSet<long>(
                 History.Where(h => h.PositionId == posId).Select(h => (long)h.ClosingDealId));
 
@@ -1148,15 +1424,16 @@ namespace cAlgo.Robots
                 account_currency = AccountCurrencyName,
                 client_intent_id = clientIntentId,
                 intent_type = "close_position",
+                symbol,
                 broker_position_id = posId,
-                requested_units = targetCloseUnits,
+                requested_units = targetCloseDbl,
                 filled_units = 0L,
                 status = "accepted",
                 broker_accept_only = true
             });
 
-            var res = targetCloseUnits < origUnits
-                ? ClosePosition(pos, targetCloseUnits)
+            var res = targetCloseDbl + 1e-9 < origUnitsDbl
+                ? ClosePosition(pos, targetCloseDbl)
                 : ClosePosition(pos);
 
             if (!res.IsSuccessful)
@@ -1176,8 +1453,9 @@ namespace cAlgo.Robots
                     account_currency = AccountCurrencyName,
                     client_intent_id = clientIntentId,
                     intent_type = "close_position",
+                    symbol,
                     broker_position_id = posId,
-                    requested_units = targetCloseUnits,
+                    requested_units = targetCloseDbl,
                     filled_units = 0L,
                     status = "rejected",
                     error_code = res.Error?.ToString() ?? "close_position_failed"
@@ -1186,7 +1464,7 @@ namespace cAlgo.Robots
                 return;
             }
 
-            var stillOpen = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == SymbolName);
+            var stillOpen = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == symbol);
             var remainingUnits = stillOpen == null ? 0L : (long)Math.Round(stillOpen.VolumeInUnits);
             var newDeals = History
                 .Where(h => h.PositionId == posId && !priorClosingDealIds.Contains((long)h.ClosingDealId))
@@ -1204,7 +1482,7 @@ namespace cAlgo.Robots
                 recoveredAfterCrash: false);
         }
 
-        private void ExecuteModifyProtectionIntent(JsonElement root, string clientIntentId)
+        private void ExecuteModifyProtectionIntent(JsonElement root, string clientIntentId, string symbol)
         {
             var posId = root.TryGetProperty("broker_position_id", out var pEl) && pEl.TryGetInt64(out var pVal)
                 ? pVal
@@ -1216,7 +1494,7 @@ namespace cAlgo.Robots
                 ? tpEl.GetDouble()
                 : null;
 
-            var pos = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == SymbolName);
+            var pos = Positions.FirstOrDefault(p => p.Id == posId && p.SymbolName == symbol);
             if (pos == null)
             {
                 RecordIntentJournal(clientIntentId, "terminal", "rejected");
@@ -1242,6 +1520,7 @@ namespace cAlgo.Robots
                 account_currency = AccountCurrencyName,
                 client_intent_id = clientIntentId,
                 intent_type = "modify_protection",
+                symbol,
                 broker_position_id = posId,
                 status = modStatus,
                 stop_loss = res.Position?.StopLoss?.ToString("R", CultureInfo.InvariantCulture),
@@ -1253,12 +1532,12 @@ namespace cAlgo.Robots
             EmitReconcileSnapshot("after_modify:" + clientIntentId);
         }
 
-        private void ExecuteCancelPendingIntent(JsonElement root, string clientIntentId)
+        private void ExecuteCancelPendingIntent(JsonElement root, string clientIntentId, string symbol)
         {
             var ordId = root.TryGetProperty("broker_order_id", out var oEl) && oEl.TryGetInt64(out var oVal)
                 ? oVal
                 : 0L;
-            var ord = PendingOrders.FirstOrDefault(o => o.Id == ordId && o.SymbolName == SymbolName);
+            var ord = PendingOrders.FirstOrDefault(o => o.Id == ordId && o.SymbolName == symbol);
             if (ord == null)
             {
                 RecordIntentJournal(clientIntentId, "terminal", "rejected");
@@ -1321,13 +1600,13 @@ namespace cAlgo.Robots
             if (_execWriter == null)
                 return;
             var openPositions = Positions
-                .Where(p => p.SymbolName == SymbolName)
+                .Where(p => _activeSymbols.Contains(p.SymbolName))
                 .Select(p => new
                 {
                     broker_position_id = (long)p.Id,
                     symbol = p.SymbolName,
                     side = p.TradeType == TradeType.Buy ? "buy" : "sell",
-                    volume_units = (long)Math.Round(p.VolumeInUnits),
+                    volume_units = FormatVolumeUnits(p.VolumeInUnits),
                     entry_price = p.EntryPrice.ToString("R", CultureInfo.InvariantCulture),
                     stop_loss = p.StopLoss?.ToString("R", CultureInfo.InvariantCulture),
                     take_profit = p.TakeProfit?.ToString("R", CultureInfo.InvariantCulture),
@@ -1344,21 +1623,21 @@ namespace cAlgo.Robots
                 .ToArray();
 
             var pendingOrders = PendingOrders
-                .Where(o => o.SymbolName == SymbolName)
+                .Where(o => _activeSymbols.Contains(o.SymbolName))
                 .Select(o => new
                 {
                     broker_order_id = (long)o.Id,
                     symbol = o.SymbolName,
                     order_type = o.OrderType.ToString(),
                     side = o.TradeType == TradeType.Buy ? "buy" : "sell",
-                    volume_units = (long)Math.Round(o.VolumeInUnits),
+                    volume_units = FormatVolumeUnits(o.VolumeInUnits),
                     target_price = o.TargetPrice.ToString("R", CultureInfo.InvariantCulture),
                     label = o.Label ?? string.Empty
                 })
                 .ToArray();
 
             var closedDeals = History
-                .Where(h => h.SymbolName == SymbolName)
+                .Where(h => _activeSymbols.Contains(h.SymbolName))
                 .OrderByDescending(h => h.ClosingTime)
                 .ThenByDescending(h => h.ClosingDealId)
                 .Take(200)
@@ -1382,6 +1661,7 @@ namespace cAlgo.Robots
                 account_currency = AccountCurrencyName,
                 allow_demo_orders = AllowDemoOrders,
                 symbol = SymbolName,
+                symbols = _activeSymbols.OrderBy(s => s, StringComparer.Ordinal).ToArray(),
                 balance_usd = Account.Balance.ToString("R", CultureInfo.InvariantCulture),
                 equity_usd = Account.Equity.ToString("R", CultureInfo.InvariantCulture),
                 margin_used_usd = Account.Margin.ToString("R", CultureInfo.InvariantCulture),
@@ -1399,6 +1679,10 @@ namespace cAlgo.Robots
             try
             {
                 CloseCurrentQuoteSession();
+                foreach (var feed in _extraFeeds.Values)
+                {
+                    CloseExtraQuoteSession(feed);
+                }
                 if (!_safetyRefused && !Account.IsLive && Server.IsConnected)
                     EmitReconcileSnapshot("on_stop");
             }

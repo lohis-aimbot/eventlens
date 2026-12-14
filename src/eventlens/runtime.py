@@ -1474,8 +1474,32 @@ class IntradayEventRuntime:
         risk_pol = getattr(self.risk_engine, "policy", None)
         allowed_sessions = getattr(risk_pol, "allowed_entry_sessions", None)
         if allowed_sessions is not None and not has_open_exposure:
-            fx_sess = classify_fx_session(pre_now)
-            if fx_sess not in allowed_sessions:
+            from .trading.risk import is_fomc_or_fed_policy_event, is_fomc_thesis_narrative
+
+            review_fomc = False
+            if review_context is not None:
+                origin_id = review_context.origin_event_id
+                review_fomc = is_fomc_thesis_narrative(
+                    review_context.trigger_detail, (origin_id,)
+                ) or any(
+                    th.thesis_id == review_context.thesis_id
+                    and is_fomc_thesis_narrative(th.narrative, th.supporting_event_ids)
+                    for th in memory_snap.theses
+                )
+            if risk_pol is not None and hasattr(risk_pol, "is_entry_session_allowed"):
+                sess_ok, fx_sess = risk_pol.is_entry_session_allowed(
+                    pre_now,
+                    event=event,
+                    thesis_origin_is_fomc=review_fomc,
+                )
+            else:
+                fx_sess = classify_fx_session(pre_now)
+                sess_ok = fx_sess in allowed_sessions or (
+                    getattr(risk_pol, "allow_late_ny_fomc_events", False)
+                    and fx_sess == "late_ny"
+                    and (review_fomc or is_fomc_or_fed_policy_event(event))
+                )
+            if not sess_ok:
                 sess_reason = f"outside_allowed_entry_session:{fx_sess}"
                 if self.state_store is not None:
                     self.state_store.upsert_event_state(
@@ -3730,10 +3754,18 @@ class ShadowRunner:
             chosen_detail: str = ""
             chosen_dedup: str = ""
 
+            from .trading.risk import is_fomc_thesis_narrative
+
+            cur_sess = classify_fx_session(now_iter)
             can_trigger_watch = (
                 has_open_pos
                 or allowed_sessions is None
-                or classify_fx_session(now_iter) in allowed_sessions
+                or cur_sess in allowed_sessions
+                or (
+                    getattr(risk_pol, "allow_late_ny_fomc_events", False)
+                    and cur_sess == "late_ny"
+                    and is_fomc_thesis_narrative(thesis.narrative, thesis.supporting_event_ids)
+                )
             )
             if self.review_policy.enable_price_conditions and can_trigger_watch:
                 for ce in cond_evals:

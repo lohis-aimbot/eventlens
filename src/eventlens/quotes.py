@@ -18,12 +18,16 @@ from pydantic import Field, model_validator
 from .contracts import (
     TRUSTED_COMMISSION_TYPES,
     TRUSTED_COMMISSION_ZERO_SPREAD_PROVIDERS,
+    BridgeSymbol,
     Contract,
     Identifier,
     MarketSnapshot,
     PriceTrajectorySummary,
     Quote,
     Timestamp,
+    canonicalize_instrument,
+    get_instrument_spec,
+    to_broker_symbol,
 )
 from .observer import Basis, ObserverStore
 
@@ -85,7 +89,7 @@ class BridgeStart(Contract):
     session_id: UUID
     account_mode: Literal["demo"]
     running_mode: Literal["realtime"]
-    symbol: Literal["EURUSD"]
+    symbol: BridgeSymbol
     started_at: Timestamp
     sample_interval_ms: int = Field(strict=True, ge=100, le=10000)
     duration_seconds: int = Field(strict=True, ge=10, le=86400)
@@ -101,7 +105,7 @@ class BridgeQuote(Contract):
     kind: Literal["quote"]
     session_id: UUID
     sequence: int = Field(strict=True, ge=1)
-    symbol: Literal["EURUSD"]
+    symbol: BridgeSymbol
     source_at: Timestamp
     bridge_at: Timestamp
     bid: Decimal = Field(gt=0)
@@ -779,6 +783,134 @@ def align_news(
 EURUSD_PIP = Decimal("0.0001")
 
 
+def instrument_pip_size(instrument: str) -> Decimal:
+    """Return canonical pip size for any supported instrument, defaulting to EUR/USD 0.0001."""
+    spec = get_instrument_spec(instrument)
+    return spec.pip_size if spec is not None else EURUSD_PIP
+
+
+class CausalBar(Contract):
+    """Completed OHLC bar constructed strictly from quotes whose timestamps fall inside [bar_start, bar_end)."""
+
+    instrument: Identifier
+    timeframe_seconds: int = Field(gt=0)
+    bar_start: Timestamp
+    bar_end: Timestamp
+    open: Decimal = Field(gt=0)
+    high: Decimal = Field(gt=0)
+    low: Decimal = Field(gt=0)
+    close: Decimal = Field(gt=0)
+    sample_count: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _valid_bar(self) -> Self:
+        if self.bar_end <= self.bar_start:
+            raise ValueError("CausalBar bar_end must be strictly after bar_start")
+        if self.high < max(self.open, self.close) or self.low > min(self.open, self.close):
+            raise ValueError("CausalBar OHLC bounds are inconsistent")
+        return self
+
+
+def build_causal_bars(
+    samples: Sequence[tuple[datetime, Decimal]],
+    *,
+    cutoff: datetime,
+    timeframe_seconds: int,
+    instrument: str = "EUR/USD",
+) -> tuple[CausalBar, ...]:
+    """Aggregate (timestamp, mid_price) samples into strictly COMPLETED bars with `bar_end <= cutoff`.
+
+    Any bar whose end timestamp is strictly after `cutoff` is excluded so live and replay code
+    never leaks an in-progress candle's close, high, or low.
+    """
+    if timeframe_seconds <= 0:
+        raise ValueError("timeframe_seconds must be positive")
+    cutoff_utc = utc(cutoff)
+    causal = sorted(
+        ((utc(ts), px) for ts, px in samples if utc(ts) <= cutoff_utc and px > Decimal("0")),
+        key=lambda item: item[0],
+    )
+    if not causal:
+        return ()
+
+    canon = canonicalize_instrument(instrument)
+    buckets: dict[int, list[Decimal]] = {}
+    for ts, px in causal:
+        epoch_s = int(ts.timestamp())
+        bucket_start_s = (epoch_s // timeframe_seconds) * timeframe_seconds
+        bar_end_dt = datetime.fromtimestamp(bucket_start_s + timeframe_seconds, tz=UTC)
+        if bar_end_dt > cutoff_utc:
+            continue
+        buckets.setdefault(bucket_start_s, []).append(px)
+
+    bars: list[CausalBar] = []
+    for bucket_start_s in sorted(buckets):
+        mids = buckets[bucket_start_s]
+        bars.append(
+            CausalBar(
+                instrument=canon,
+                timeframe_seconds=timeframe_seconds,
+                bar_start=datetime.fromtimestamp(bucket_start_s, tz=UTC),
+                bar_end=datetime.fromtimestamp(bucket_start_s + timeframe_seconds, tz=UTC),
+                open=mids[0],
+                high=max(mids),
+                low=min(mids),
+                close=mids[-1],
+                sample_count=len(mids),
+            )
+        )
+    return tuple(bars)
+
+
+def compute_wilder_atr(bars: Sequence[CausalBar], period: int = 14) -> Decimal | None:
+    """Compute causal Wilder ATR(period) from completed bars; returns None if insufficient bars."""
+    if period <= 0 or len(bars) < period:
+        return None
+    trs: list[Decimal] = []
+    prev_close: Decimal | None = None
+    for bar in bars:
+        if prev_close is None:
+            tr = bar.high - bar.low
+        else:
+            tr = max(
+                bar.high - bar.low,
+                abs(bar.high - prev_close),
+                abs(bar.low - prev_close),
+            )
+        trs.append(tr)
+        prev_close = bar.close
+    p = Decimal(period)
+    atr = sum(trs[:period], Decimal("0")) / p
+    for tr in trs[period:]:
+        atr = ((atr * (p - Decimal("1"))) + tr) / p
+    return atr
+
+
+def compute_ema(values: Sequence[Decimal], period: int) -> Decimal | None:
+    """Compute standard causal EMA(period) seeded with SMA(period); returns None if insufficient bars."""
+    if period <= 0 or len(values) < period:
+        return None
+    p = Decimal(period)
+    alpha = Decimal("2") / (p + Decimal("1"))
+    one_minus = Decimal("1") - alpha
+    ema = sum(values[:period], Decimal("0")) / p
+    for val in values[period:]:
+        ema = alpha * val + one_minus * ema
+    return ema
+
+
+def last_completed_h1_ema(
+    h1_bars: Sequence[CausalBar],
+    *,
+    cutoff: datetime,
+    period: int = 20,
+) -> Decimal | None:
+    """Return EMA(period) over strictly completed H1 bars whose `bar_end <= cutoff`."""
+    cutoff_utc = utc(cutoff)
+    completed = [bar for bar in h1_bars if bar.bar_end <= cutoff_utc]
+    return compute_ema([bar.close for bar in completed], period=period)
+
+
 def compute_price_trajectory(
     samples: Sequence[tuple[datetime, Decimal]],
     cutoff: datetime,
@@ -789,6 +921,7 @@ def compute_price_trajectory(
 ) -> PriceTrajectorySummary | None:
     """Compute causal pip changes and range bounds strictly from observations <= cutoff."""
     cutoff_utc = utc(cutoff)
+    pip_sz = instrument_pip_size(instrument)
     causal = sorted(
         ((utc(ts), mid) for ts, mid in samples if utc(ts) <= cutoff_utc and mid > Decimal("0")),
         key=lambda item: item[0],
@@ -809,9 +942,7 @@ def compute_price_trajectory(
                     best_mid = mid
         if best_mid is None:
             return None
-        return ((current_mid - best_mid) / EURUSD_PIP).quantize(
-            Decimal("0.1"), rounding=ROUND_HALF_UP
-        )
+        return ((current_mid - best_mid) / pip_sz).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
 
     samples_30m = [(ts, mid) for ts, mid in causal if (cutoff_utc - ts).total_seconds() <= 1800.0]
     mids_15m = [mid for ts, mid in causal if (cutoff_utc - ts).total_seconds() <= 900.0]
@@ -833,12 +964,12 @@ def compute_price_trajectory(
     latest_ts = causal[-1][0]
     freshness_ms = max(0, int((cutoff_utc - latest_ts).total_seconds() * 1000))
     change_60m = (
-        ((current_mid - htf_1h_mid) / EURUSD_PIP).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        ((current_mid - htf_1h_mid) / pip_sz).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         if htf_1h_mid is not None and htf_1h_mid > Decimal("0")
         else _horizon_delta_pips(3600.0, 2400.0, 4800.0)
     )
     change_240m = (
-        ((current_mid - htf_4h_mid) / EURUSD_PIP).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        ((current_mid - htf_4h_mid) / pip_sz).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         if htf_4h_mid is not None and htf_4h_mid > Decimal("0")
         else _horizon_delta_pips(14400.0, 12600.0, 16200.0)
     )
@@ -922,6 +1053,86 @@ def build_market_snapshot(
                 commission_type=obs.commission_type,
             ),
         ),
+        price_trajectory=trajectory,
+    )
+
+
+def build_multi_symbol_market_snapshot(
+    quotes: QuoteStore,
+    cutoff: datetime,
+    *,
+    instruments: Sequence[str] = ("EUR/USD", "NAS100", "USD/JPY", "XAU/USD"),
+    primary_instrument: str = "EUR/USD",
+    basis: Basis = "live_poll",
+) -> MarketSnapshot:
+    """Build a point-in-time multi-symbol MarketSnapshot strictly from quotes published <= cutoff."""
+    cutoff_utc = utc(cutoff)
+    collected: list[Quote] = []
+    snap_tokens: list[str] = []
+    seen_canon: set[str] = set()
+    for raw_inst in instruments:
+        canon = canonicalize_instrument(raw_inst)
+        if canon in seen_canon:
+            continue
+        seen_canon.add(canon)
+        broker_sym = to_broker_symbol(canon)
+        obs = quotes.latest(broker_sym, cutoff_utc, basis=basis)
+        if obs is None:
+            continue
+        snap_tokens.append(f"{broker_sym}:{obs.quote.sequence}")
+        collected.append(
+            Quote(
+                instrument=canon,
+                source_at=obs.quote.source_at,
+                bridge_at=obs.quote.bridge_at,
+                received_at=obs.received_at,
+                available_at=obs.available_at,
+                source_provider=obs.provider,
+                basis=obs.basis,
+                bid=obs.quote.bid,
+                ask=obs.quote.ask,
+                commission=obs.commission,
+                commission_type=obs.commission_type,
+            )
+        )
+    if not collected:
+        return MarketSnapshot(
+            snapshot_id=f"market-empty:multi:{cutoff_utc.isoformat()}",
+            as_of=cutoff_utc,
+            quotes=(),
+        )
+    prim_canon = canonicalize_instrument(primary_instrument)
+    prim_sym = to_broker_symbol(prim_canon)
+    samples = quotes.recent_mids(prim_sym, cutoff_utc, basis=basis)
+    mid_1h = quotes.mid_near(
+        prim_sym,
+        cutoff_utc - timedelta(hours=1),
+        cutoff=cutoff_utc,
+        tolerance_seconds=1200.0,
+        basis=basis,
+    )
+    mid_4h = quotes.mid_near(
+        prim_sym,
+        cutoff_utc - timedelta(hours=4),
+        cutoff=cutoff_utc,
+        tolerance_seconds=1800.0,
+        basis=basis,
+    )
+    trajectory = (
+        compute_price_trajectory(
+            samples,
+            cutoff_utc,
+            instrument=prim_canon,
+            htf_1h_mid=mid_1h,
+            htf_4h_mid=mid_4h,
+        )
+        if samples
+        else None
+    )
+    return MarketSnapshot(
+        snapshot_id=f"multi-quote:{','.join(snap_tokens)}",
+        as_of=cutoff_utc,
+        quotes=tuple(collected),
         price_trajectory=trajectory,
     )
 
@@ -1018,7 +1229,7 @@ def validate_market_quote(
     snapshot_source_age_ms = (market.as_of - source_ts).total_seconds() * 1000.0
     receipt_lag_ms = quote.receipt_lag_ms
     spread = quote.ask - quote.bid
-    spread_pips = spread / EURUSD_PIP
+    spread_pips = spread / instrument_pip_size(policy.instrument)
 
     if (
         source_age_ms > policy.max_quote_age_ms

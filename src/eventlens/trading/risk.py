@@ -3,32 +3,38 @@
 Limits are controlled by code and operator configuration, never by the LLM.
 """
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol, Self
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..contracts import (
     AgentDecision,
     Contract,
     Event,
     Identifier,
+    InstrumentSpec,
     MarketSnapshot,
     PortfolioSnapshot,
     PriceTrajectorySummary,
     RiskAssessment,
     Thesis,
+    canonicalize_instrument,
+    get_instrument_spec,
 )
-from ..quotes import QuoteQualityPolicy, classify_fx_session, validate_market_quote
+from ..quotes import FXSession, QuoteQualityPolicy, classify_fx_session, validate_market_quote
 from .portfolio import (
     ExAnteTradeRiskMetrics,
     ExposureChangeKind,
+    InstrumentSizingResult,
     classify_exposure_change,
     compute_ex_ante_trade_risk,
+    quantize_instrument_volume,
     quantize_risk_budget_quantity_eur,
     quantize_target_quantity_eur,
 )
@@ -37,6 +43,71 @@ EURUSD_PIP = Decimal("0.0001")
 PULLBACK_EXEMPT_MIN_1M_PIPS = Decimal("2.0")
 PULLBACK_EXEMPT_MIN_RETRACE_15M_PIPS = Decimal("3.0")
 PULLBACK_EXEMPT_RETRACE_5M_RATIO = Decimal("0.35")
+
+_FED_OFFICIAL_SOURCES: frozenset[str] = frozenset({"fed", "fed_news", "federal_reserve"})
+_FED_MONETARY_DOC_RE = re.compile(r"monetary\d{8}[a-z]\.htm", re.IGNORECASE)
+_FOMC_PREVIEW_OR_WRAP_RE = re.compile(
+    r"\b(preview|ahead of (the )?(fed|fomc)|what'?s next|what to expect|session wrap|market wrap|weekly outlook|can the fed|brace for|is it too late)\b",
+    re.IGNORECASE,
+)
+_FOMC_POLICY_RELEASE_RE = re.compile(
+    r"(federal reserve issues fomc statement|"
+    r"federal open market committee|"
+    r"summary of economic projections|"
+    r"\bfomc\b.{0,40}\b(statement|rate decision|cuts?|hikes?|raises?|lowers?|holds?|leaves?|unchanged|steady|dot plot|projections?|minutes)\b|"
+    r"\bfed\b.{0,30}\b(cuts?|hikes?|raises?|lowers?|holds?|leaves?|keeps?)\b.{0,30}\b(rates?|bps|basis points|unchanged|steady|target range)\b|"
+    r"\bpowell\b.{0,35}\b(press conference|presser|opening statement|fomc|rate cut|rate hike|says|signals|rules out)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_fomc_or_fed_policy_event(event: Event | None) -> bool:
+    """Return True strictly for official Fed/FOMC monetary policy releases or live rate-decision wires.
+
+    Excludes pre-meeting previews, chart-of-the-day articles, and market wraps so that
+    `late_ny` session whitelisting never wastes LLM calls or opens trades on afternoon noise.
+    """
+    if event is None:
+        return False
+    ev_id = event.event_id.lower()
+    src = event.source.lower()
+    ref = event.source_reference.lower()
+    text = event.raw_text
+    if (
+        src in _FED_OFFICIAL_SOURCES
+        or ev_id.startswith("fed:")
+        or ev_id.startswith("bundle:fed:")
+        or bool(_FED_MONETARY_DOC_RE.search(ev_id))
+        or bool(_FED_MONETARY_DOC_RE.search(ref))
+    ):
+        if _FED_MONETARY_DOC_RE.search(ev_id) or _FED_MONETARY_DOC_RE.search(ref):
+            return True
+        if _FOMC_POLICY_RELEASE_RE.search(text) or "monetary" in ref or "fomc" in text.lower():
+            return True
+        return False
+
+    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if _FOMC_PREVIEW_OR_WRAP_RE.search(first_line):
+        return False
+    return bool(_FOMC_POLICY_RELEASE_RE.search(text))
+
+
+def is_fomc_thesis_narrative(
+    narrative: str,
+    supporting_event_ids: tuple[str, ...] = (),
+) -> bool:
+    """Return True when an active thesis originated from an FOMC/Fed policy release."""
+    for ev_id in supporting_event_ids:
+        low = ev_id.lower()
+        if (
+            low.startswith("fed:")
+            or low.startswith("bundle:fed:")
+            or _FED_MONETARY_DOC_RE.search(low)
+        ):
+            return True
+    if _FOMC_PREVIEW_OR_WRAP_RE.search(narrative):
+        return False
+    return bool(_FOMC_POLICY_RELEASE_RE.search(narrative))
 
 
 def is_pullback_exempt_from_chase_5m(
@@ -206,8 +277,35 @@ class RiskPolicy(Contract):
     estimated_fixed_fee_usd: Decimal = Field(default=Decimal("0"), ge=0)
     cap_quantity_by_risk_budget: bool = False
     allowed_entry_sessions: tuple[str, ...] | None = None
+    allow_late_ny_fomc_events: bool = True
     max_same_direction_chase_5m_pips: Decimal | None = Field(default=None, gt=0)
     max_countertrend_htf_4h_pips: Decimal | None = Field(default=None, gt=0)
+
+    def is_entry_session_allowed(
+        self,
+        ts: datetime,
+        *,
+        event: Event | None = None,
+        thesis_origin_is_fomc: bool = False,
+    ) -> tuple[bool, FXSession]:
+        """Single source of truth for FX entry session gating across runtime pre-filter and risk gate.
+
+        Allows `late_ny` entries exclusively for live Fed/FOMC monetary policy releases (and pullback
+        reviews linked to an active FOMC thesis) when `allow_late_ny_fomc_events=True`. Pre-close
+        cutoff (`14:55 America/New_York`) still applies independently.
+        """
+        fx_sess = classify_fx_session(ts)
+        if self.allowed_entry_sessions is None:
+            return True, fx_sess
+        if fx_sess in self.allowed_entry_sessions:
+            return True, fx_sess
+        if (
+            self.allow_late_ny_fomc_events
+            and fx_sess == "late_ny"
+            and (thesis_origin_is_fomc or is_fomc_or_fed_policy_event(event))
+        ):
+            return True, fx_sess
+        return False, fx_sess
 
     @classmethod
     def pepperstone_razor_200(
@@ -222,6 +320,7 @@ class RiskPolicy(Contract):
         cap_quantity_by_risk_budget: bool = False,
         entry_cutoff_minutes_before_close: int = 120,
         allowed_entry_sessions: tuple[str, ...] | None = ("london", "overlap"),
+        allow_late_ny_fomc_events: bool = True,
         max_same_direction_chase_5m_pips: Decimal | None = Decimal("4.0"),
         max_countertrend_htf_4h_pips: Decimal | None = Decimal("30.0"),
     ) -> "RiskPolicy":
@@ -246,6 +345,7 @@ class RiskPolicy(Contract):
             cap_quantity_by_risk_budget=cap_quantity_by_risk_budget,
             entry_cutoff_minutes_before_close=entry_cutoff_minutes_before_close,
             allowed_entry_sessions=allowed_entry_sessions,
+            allow_late_ny_fomc_events=allow_late_ny_fomc_events,
             max_same_direction_chase_5m_pips=max_same_direction_chase_5m_pips,
             max_countertrend_htf_4h_pips=max_countertrend_htf_4h_pips,
         )
@@ -262,6 +362,7 @@ class RiskPolicy(Contract):
         cap_quantity_by_risk_budget: bool = True,
         entry_cutoff_minutes_before_close: int = 120,
         allowed_entry_sessions: tuple[str, ...] | None = ("london", "overlap"),
+        allow_late_ny_fomc_events: bool = True,
         max_same_direction_chase_5m_pips: Decimal | None = Decimal("4.0"),
         max_countertrend_htf_4h_pips: Decimal | None = Decimal("30.0"),
     ) -> "RiskPolicy":
@@ -275,6 +376,7 @@ class RiskPolicy(Contract):
             cap_quantity_by_risk_budget=cap_quantity_by_risk_budget,
             entry_cutoff_minutes_before_close=entry_cutoff_minutes_before_close,
             allowed_entry_sessions=allowed_entry_sessions,
+            allow_late_ny_fomc_events=allow_late_ny_fomc_events,
             max_same_direction_chase_5m_pips=max_same_direction_chase_5m_pips,
             max_countertrend_htf_4h_pips=max_countertrend_htf_4h_pips,
         )
@@ -644,8 +746,26 @@ class DeterministicHardRiskEngine:
             ):
                 reasons.append("pre_close_entry_cutoff_active")
             if self.policy.allowed_entry_sessions is not None:
-                fx_sess = classify_fx_session(checked_at)
-                if fx_sess not in self.policy.allowed_entry_sessions:
+                thesis_is_fomc = False
+                if event is not None and event.source_type == "internal_review":
+                    for pos in target.positions:
+                        if pos.weight == Decimal("0"):
+                            continue
+                        for tid in pos.thesis_ids:
+                            th = effective_theses.get(tid)
+                            if th is not None and is_fomc_thesis_narrative(
+                                th.narrative, th.supporting_event_ids
+                            ):
+                                thesis_is_fomc = True
+                                break
+                        if thesis_is_fomc:
+                            break
+                sess_allowed, fx_sess = self.policy.is_entry_session_allowed(
+                    checked_at,
+                    event=event,
+                    thesis_origin_is_fomc=thesis_is_fomc,
+                )
+                if not sess_allowed:
                     reasons.append(f"entry_blocked_outside_allowed_session:{fx_sess}")
             eur_pos = next(
                 (
@@ -719,4 +839,325 @@ class DeterministicHardRiskEngine:
             outcome="approve" if approved else "reject",
             reasons=("all_hard_risk_checks_passed",) if approved else tuple(reasons),
             approved_quantity_eur=approved_quantity_eur if approved else None,
+        )
+
+
+CapitalLadderPhase = Literal["halted", "phase1", "phase2", "phase3", "phase3_taper"]
+
+
+class CapitalLadderStatus(Contract):
+    """Evaluated Blueprint v3 3-Phase Capital Ladder state for a given account equity."""
+
+    equity_usd: Decimal
+    phase: CapitalLadderPhase
+    risk_per_trade_pct: Decimal = Field(ge=0, le=Decimal("0.05"))
+    unlocked_instruments: tuple[Identifier, ...] = ()
+    xauusd_unlocked: bool = False
+    pyramid_enabled: bool = False
+    exit_mode: Literal["QM_Full10E", "QM_Split10E", "QM_Full20E_Pyr"] = "QM_Full10E"
+    distance_to_phase2_usd: Decimal = Field(ge=0)
+    distance_to_phase3_usd: Decimal = Field(ge=0)
+
+
+class CapitalLadderPolicy(Contract):
+    """Blueprint v3 3-Phase small-account Capital Ladder ($125 Live / $160 Demo -> $220 -> $600+).
+
+    Hard caps are strictly enforced at construction: per-trade risk cannot exceed 5.0%
+    (empirical 2yr MC proved 8% lowers terminal equity while jumping bust risk to 19.5%).
+    """
+
+    policy_version: Identifier = "capital-ladder-v3"
+    min_equity_usd: Decimal = Field(default=Decimal("35.00"), gt=0)
+    phase2_unlock_equity_usd: Decimal = Field(default=Decimal("220.00"), gt=0)
+    phase3_equity_usd: Decimal = Field(default=Decimal("600.00"), gt=0)
+    phase3_taper_equity_usd: Decimal = Field(default=Decimal("1500.00"), gt=0)
+    phase1_risk_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.05"))
+    phase2_risk_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.05"))
+    phase3_risk_pct: Decimal = Field(default=Decimal("0.04"), gt=0, le=Decimal("0.05"))
+    phase3_taper_risk_pct: Decimal = Field(default=Decimal("0.025"), gt=0, le=Decimal("0.05"))
+    max_simultaneous_risk_pct: Decimal = Field(default=Decimal("0.12"), gt=0, le=Decimal("0.20"))
+    max_margin_utilization_pct: Decimal = Field(default=Decimal("0.70"), gt=0, le=Decimal("0.85"))
+    max_daily_loss_pct: Decimal = Field(default=Decimal("0.12"), gt=0, le=Decimal("0.25"))
+    max_open_positions_per_symbol: int = Field(default=1, ge=1, le=2)
+    phase1_instruments: tuple[Identifier, ...] = ("EUR/USD", "NAS100", "USD/JPY")
+    phase2_instruments: tuple[Identifier, ...] = ("EUR/USD", "NAS100", "USD/JPY", "XAU/USD")
+    require_demo_only: bool = True
+    allow_late_ny_fomc_events: bool = True
+    allowed_macro_sessions: tuple[str, ...] = ("london", "overlap")
+    entry_cutoff_minutes_before_close: int = Field(default=120, ge=0, le=360)
+    trading_timezone: str = "America/New_York"
+    daily_close_hour: int = Field(default=16, ge=0, le=23)
+    daily_close_minute: int = Field(default=55, ge=0, le=59)
+    rollover_hour: int = Field(default=17, ge=0, le=23)
+    rollover_minute: int = Field(default=0, ge=0, le=59)
+    max_quote_age_ms: int = Field(default=5000, gt=0)
+    allow_commission_bearing_zero_spread: bool = True
+    kill_switch_active: bool = False
+
+    @model_validator(mode="after")
+    def _validate_thresholds(self) -> Self:
+        if not (
+            self.min_equity_usd
+            < self.phase2_unlock_equity_usd
+            < self.phase3_equity_usd
+            < self.phase3_taper_equity_usd
+        ):
+            raise ValueError("Capital ladder equity thresholds must be strictly increasing")
+        return self
+
+    def evaluate_tier(self, equity_usd: Decimal) -> CapitalLadderStatus:
+        """Deterministically resolve active Capital Ladder phase, risk fraction, and asset unlocks."""
+        dist_p2 = max(Decimal("0"), self.phase2_unlock_equity_usd - equity_usd)
+        dist_p3 = max(Decimal("0"), self.phase3_equity_usd - equity_usd)
+        if equity_usd < self.min_equity_usd:
+            return CapitalLadderStatus(
+                equity_usd=equity_usd,
+                phase="halted",
+                risk_per_trade_pct=Decimal("0"),
+                unlocked_instruments=(),
+                xauusd_unlocked=False,
+                pyramid_enabled=False,
+                exit_mode="QM_Full10E",
+                distance_to_phase2_usd=dist_p2,
+                distance_to_phase3_usd=dist_p3,
+            )
+        if equity_usd < self.phase2_unlock_equity_usd:
+            return CapitalLadderStatus(
+                equity_usd=equity_usd,
+                phase="phase1",
+                risk_per_trade_pct=self.phase1_risk_pct,
+                unlocked_instruments=self.phase1_instruments,
+                xauusd_unlocked=False,
+                pyramid_enabled=False,
+                exit_mode="QM_Full10E",
+                distance_to_phase2_usd=dist_p2,
+                distance_to_phase3_usd=dist_p3,
+            )
+        if equity_usd < self.phase3_equity_usd:
+            return CapitalLadderStatus(
+                equity_usd=equity_usd,
+                phase="phase2",
+                risk_per_trade_pct=self.phase2_risk_pct,
+                unlocked_instruments=self.phase2_instruments,
+                xauusd_unlocked="XAU/USD" in self.phase2_instruments,
+                pyramid_enabled=True,
+                exit_mode="QM_Full20E_Pyr",
+                distance_to_phase2_usd=Decimal("0"),
+                distance_to_phase3_usd=dist_p3,
+            )
+        if equity_usd < self.phase3_taper_equity_usd:
+            return CapitalLadderStatus(
+                equity_usd=equity_usd,
+                phase="phase3",
+                risk_per_trade_pct=self.phase3_risk_pct,
+                unlocked_instruments=self.phase2_instruments,
+                xauusd_unlocked="XAU/USD" in self.phase2_instruments,
+                pyramid_enabled=True,
+                exit_mode="QM_Full20E_Pyr",
+                distance_to_phase2_usd=Decimal("0"),
+                distance_to_phase3_usd=Decimal("0"),
+            )
+        return CapitalLadderStatus(
+            equity_usd=equity_usd,
+            phase="phase3_taper",
+            risk_per_trade_pct=self.phase3_taper_risk_pct,
+            unlocked_instruments=self.phase2_instruments,
+            xauusd_unlocked="XAU/USD" in self.phase2_instruments,
+            pyramid_enabled=True,
+            exit_mode="QM_Full20E_Pyr",
+            distance_to_phase2_usd=Decimal("0"),
+            distance_to_phase3_usd=Decimal("0"),
+        )
+
+
+class PortfolioRiskAssessment(Contract):
+    """Deterministic multi-asset hard risk decision produced by `PortfolioHardRiskEngine`."""
+
+    assessment_id: Identifier
+    instrument: Identifier
+    broker_symbol: Identifier
+    side: Literal["buy", "sell"]
+    checked_at: datetime
+    outcome: Literal["approve", "reject"]
+    reasons: tuple[str, ...] = Field(min_length=1)
+    ladder: CapitalLadderStatus
+    sizing: InstrumentSizingResult | None = None
+    approved_quantity: Decimal | None = None
+
+
+class PortfolioHardRiskEngine:
+    """Blueprint v3 multi-asset hard risk gate enforcing Demo lock, Capital Ladder, and Margin-Clamp."""
+
+    def __init__(
+        self,
+        policy: CapitalLadderPolicy = CapitalLadderPolicy(),
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self.policy = CapitalLadderPolicy.model_validate_json(policy.model_dump_json())
+        self.clock = clock
+
+    def assess_entry(
+        self,
+        *,
+        instrument: str,
+        side: Literal["buy", "sell"],
+        stop_loss_price: Decimal,
+        portfolio: PortfolioSnapshot,
+        market: MarketSnapshot,
+        free_margin_usd: Decimal,
+        open_risk_usd: Decimal = Decimal("0"),
+        is_live_account: bool = False,
+        track: Literal["macro", "structural_orb"] = "macro",
+        event: Event | None = None,
+        thesis_origin_is_fomc: bool = False,
+        spec_override: InstrumentSpec | None = None,
+    ) -> PortfolioRiskAssessment:
+        """Fail-closed multi-asset risk check and Margin-Clamp sizing for a proposed new entry."""
+        now = self.clock()
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("PortfolioHardRiskEngine clock must be timezone-aware")
+        checked_at = now.astimezone(UTC)
+        canon = canonicalize_instrument(instrument)
+        spec = spec_override or get_instrument_spec(canon)
+        ladder = self.policy.evaluate_tier(portfolio.equity)
+        reasons: list[str] = []
+
+        if self.policy.require_demo_only and is_live_account:
+            reasons.append("live_account_forbidden")
+        if self.policy.kill_switch_active:
+            reasons.append("kill_switch_active")
+        if spec is None:
+            reasons.append(f"unsupported_instrument:{canon}")
+            return PortfolioRiskAssessment(
+                assessment_id=str(uuid4()),
+                instrument=canon,
+                broker_symbol=canon.replace("/", ""),
+                side=side,
+                checked_at=checked_at,
+                outcome="reject",
+                reasons=tuple(dict.fromkeys(reasons)),
+                ladder=ladder,
+            )
+
+        if ladder.phase == "halted":
+            reasons.append("equity_below_minimum_floor")
+        elif canon not in ladder.unlocked_instruments:
+            reasons.append(f"capital_ladder_instrument_locked:{ladder.phase}:{canon}")
+
+        if portfolio.pending_order_ids:
+            reasons.append("pending_orders_outstanding")
+        if not portfolio.daily_baseline_valid:
+            reasons.append("daily_baseline_unconfirmed")
+        if portfolio.pending_exit_reason is not None:
+            reasons.append("protective_exit_pending")
+        max_daily_loss_usd = (
+            portfolio.daily_baseline_equity_usd or portfolio.equity
+        ) * self.policy.max_daily_loss_pct
+        if portfolio.daily_loss_limit_triggered or portfolio.daily_pnl_usd <= -max_daily_loss_usd:
+            reasons.append("daily_loss_limit_exceeded")
+
+        open_same_symbol = sum(
+            1
+            for p in portfolio.positions
+            if canonicalize_instrument(p.instrument) == canon and p.quantity != Decimal("0")
+        )
+        if open_same_symbol >= self.policy.max_open_positions_per_symbol:
+            reasons.append("max_open_positions_per_symbol_reached")
+
+        if is_in_daily_close_window(
+            checked_at,
+            tz_name=self.policy.trading_timezone,
+            close_hour=self.policy.daily_close_hour,
+            close_minute=self.policy.daily_close_minute,
+            rollover_hour=self.policy.rollover_hour,
+            rollover_minute=self.policy.rollover_minute,
+        ):
+            reasons.append("daily_close_cutoff_active")
+        elif is_in_pre_close_entry_cutoff(
+            checked_at,
+            tz_name=self.policy.trading_timezone,
+            close_hour=self.policy.daily_close_hour,
+            close_minute=self.policy.daily_close_minute,
+            rollover_hour=self.policy.rollover_hour,
+            rollover_minute=self.policy.rollover_minute,
+            entry_cutoff_minutes_before_close=self.policy.entry_cutoff_minutes_before_close,
+        ):
+            reasons.append("pre_close_entry_cutoff_active")
+
+        if track == "macro":
+            fx_sess = classify_fx_session(checked_at)
+            sess_ok = fx_sess in self.policy.allowed_macro_sessions or (
+                self.policy.allow_late_ny_fomc_events
+                and fx_sess == "late_ny"
+                and (thesis_origin_is_fomc or is_fomc_or_fed_policy_event(event))
+            )
+            if not sess_ok:
+                reasons.append(f"entry_blocked_outside_allowed_session:{fx_sess}")
+
+        qc = validate_market_quote(
+            market,
+            as_of=checked_at,
+            policy=QuoteQualityPolicy(
+                instrument=canon,
+                max_quote_age_ms=self.policy.max_quote_age_ms,
+                max_spread_pips=spec.max_spread_pips,
+                allow_commission_bearing_zero_spread=self.policy.allow_commission_bearing_zero_spread,
+            ),
+        )
+        if not qc.valid or qc.quote is None:
+            reasons.append(qc.reason)
+            return PortfolioRiskAssessment(
+                assessment_id=str(uuid4()),
+                instrument=canon,
+                broker_symbol=spec.broker_symbol,
+                side=side,
+                checked_at=checked_at,
+                outcome="reject",
+                reasons=tuple(dict.fromkeys(reasons)),
+                ladder=ladder,
+            )
+
+        entry_px = qc.quote.ask if side == "buy" else qc.quote.bid
+        if (side == "buy" and stop_loss_price >= entry_px) or (
+            side == "sell" and stop_loss_price <= entry_px
+        ):
+            reasons.append("invalid_stop_loss_side")
+
+        max_portfolio_risk_usd = portfolio.equity * self.policy.max_simultaneous_risk_pct
+        remaining_risk_usd = max(
+            Decimal("0"), max_portfolio_risk_usd - max(open_risk_usd, Decimal("0"))
+        )
+        if remaining_risk_usd <= Decimal("0"):
+            reasons.append("portfolio_simultaneous_risk_cap_exceeded")
+
+        sizing: InstrumentSizingResult | None = None
+        if not reasons:
+            sizing = quantize_instrument_volume(
+                spec,
+                side=side,
+                equity_usd=portfolio.equity,
+                free_margin_usd=free_margin_usd,
+                entry_price=entry_px,
+                stop_loss_price=stop_loss_price,
+                risk_pct=ladder.risk_per_trade_pct,
+                max_margin_utilization_pct=self.policy.max_margin_utilization_pct,
+                remaining_portfolio_risk_usd=remaining_risk_usd,
+            )
+            if sizing.quantity < spec.min_volume:
+                reasons.append(sizing.skipped_reason or "below_min_volume_for_risk_budget")
+
+        deduped = tuple(dict.fromkeys(reasons))
+        approved = len(deduped) == 0 and sizing is not None and sizing.quantity >= spec.min_volume
+        return PortfolioRiskAssessment(
+            assessment_id=str(uuid4()),
+            instrument=canon,
+            broker_symbol=spec.broker_symbol,
+            side=side,
+            checked_at=checked_at,
+            outcome="approve" if approved else "reject",
+            reasons=("all_portfolio_risk_checks_passed",) if approved else deduped,
+            ladder=ladder,
+            sizing=sizing,
+            approved_quantity=sizing.signed_quantity if approved and sizing is not None else None,
         )

@@ -15,6 +15,140 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+AssetClass = Literal["fx", "index", "metal"]
+PnlCurrencyMode = Literal["usd_quote", "usd_base", "index_usd", "metal_usd"]
+CapitalLadderTier = Literal["phase1", "phase2"]
+BridgeSymbol = Literal["EURUSD", "NAS100", "USDJPY", "XAUUSD"]
+
+SUPPORTED_BRIDGE_SYMBOLS: tuple[BridgeSymbol, ...] = ("EURUSD", "NAS100", "USDJPY", "XAUUSD")
+
+
+class InstrumentSpec(Contract):
+    """Immutable broker contract metadata for Pepperstone multi-asset sizing, PnL, and margin."""
+
+    canonical_symbol: Identifier
+    broker_symbol: BridgeSymbol
+    asset_class: AssetClass
+    digits: int = Field(ge=0, le=10)
+    pip_size: Decimal = Field(gt=0)
+    lot_size: Decimal = Field(gt=0)
+    min_volume: Decimal = Field(gt=0)
+    volume_step: Decimal = Field(gt=0)
+    max_volume: Decimal = Field(gt=0)
+    leverage: Decimal = Field(gt=0, le=1000)
+    round_trip_cost_price: Decimal = Field(ge=0)
+    pnl_mode: PnlCurrencyMode
+    tier: CapitalLadderTier = "phase1"
+    max_spread_pips: Decimal = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _valid_volume_bounds(self) -> Self:
+        if self.min_volume > self.max_volume:
+            raise ValueError("min_volume cannot exceed max_volume")
+        if self.volume_step > self.max_volume:
+            raise ValueError("volume_step cannot exceed max_volume")
+        return self
+
+
+DEFAULT_INSTRUMENT_SPECS: dict[str, InstrumentSpec] = {
+    "EUR/USD": InstrumentSpec(
+        canonical_symbol="EUR/USD",
+        broker_symbol="EURUSD",
+        asset_class="fx",
+        digits=5,
+        pip_size=Decimal("0.0001"),
+        lot_size=Decimal("100000"),
+        min_volume=Decimal("1000"),
+        volume_step=Decimal("1000"),
+        max_volume=Decimal("10000000"),
+        leverage=Decimal("200"),
+        round_trip_cost_price=Decimal("0.00007"),
+        pnl_mode="usd_quote",
+        tier="phase1",
+        max_spread_pips=Decimal("2.0"),
+    ),
+    "NAS100": InstrumentSpec(
+        canonical_symbol="NAS100",
+        broker_symbol="NAS100",
+        asset_class="index",
+        digits=2,
+        pip_size=Decimal("1.0"),
+        lot_size=Decimal("1"),
+        min_volume=Decimal("0.1"),
+        volume_step=Decimal("0.1"),
+        max_volume=Decimal("1000"),
+        leverage=Decimal("200"),
+        round_trip_cost_price=Decimal("1.5"),
+        pnl_mode="index_usd",
+        tier="phase1",
+        max_spread_pips=Decimal("4.5"),
+    ),
+    "USD/JPY": InstrumentSpec(
+        canonical_symbol="USD/JPY",
+        broker_symbol="USDJPY",
+        asset_class="fx",
+        digits=3,
+        pip_size=Decimal("0.01"),
+        lot_size=Decimal("100000"),
+        min_volume=Decimal("1000"),
+        volume_step=Decimal("1000"),
+        max_volume=Decimal("10000000"),
+        leverage=Decimal("200"),
+        round_trip_cost_price=Decimal("0.0090"),
+        pnl_mode="usd_base",
+        tier="phase1",
+        max_spread_pips=Decimal("2.5"),
+    ),
+    "XAU/USD": InstrumentSpec(
+        canonical_symbol="XAU/USD",
+        broker_symbol="XAUUSD",
+        asset_class="metal",
+        digits=2,
+        pip_size=Decimal("0.1"),
+        lot_size=Decimal("100"),
+        min_volume=Decimal("1.0"),
+        volume_step=Decimal("1.0"),
+        max_volume=Decimal("5000"),
+        leverage=Decimal("200"),
+        round_trip_cost_price=Decimal("0.30"),
+        pnl_mode="metal_usd",
+        tier="phase2",
+        max_spread_pips=Decimal("6.0"),
+    ),
+}
+
+_SYMBOL_ALIASES: dict[str, str] = {
+    "EURUSD": "EUR/USD",
+    "EUR/USD": "EUR/USD",
+    "NAS100": "NAS100",
+    "US100": "NAS100",
+    "USTEC": "NAS100",
+    "USDJPY": "USD/JPY",
+    "USD/JPY": "USD/JPY",
+    "XAUUSD": "XAU/USD",
+    "XAU/USD": "XAU/USD",
+}
+
+
+def canonicalize_instrument(symbol: str) -> str:
+    """Normalize broker/canonical symbol strings (e.g. `XAUUSD` -> `XAU/USD`, `NAS100` -> `NAS100`)."""
+    cleaned = symbol.strip().upper()
+    return _SYMBOL_ALIASES.get(cleaned, cleaned)
+
+
+def get_instrument_spec(symbol: str) -> InstrumentSpec | None:
+    """Return Pepperstone `InstrumentSpec` for any canonical or broker symbol alias."""
+    return DEFAULT_INSTRUMENT_SPECS.get(canonicalize_instrument(symbol))
+
+
+def to_broker_symbol(symbol: str) -> str:
+    """Convert canonical instrument name (`EUR/USD`, `USD/JPY`, `XAU/USD`) to cTrader broker symbol."""
+    spec = get_instrument_spec(symbol)
+    if spec is not None:
+        return spec.broker_symbol
+    return symbol.strip().upper().replace("/", "")
+
+
 class MacroSemantics(Contract):
     """Explicit separation of actual, consensus, preliminary, previous, and revised macro values."""
 
@@ -446,6 +580,9 @@ class TargetPosition(Contract):
     instrument: Identifier
     weight: Decimal
     thesis_ids: tuple[Identifier, ...] = ()
+    stop_loss_price: Decimal | None = Field(default=None, gt=0)
+    entry_engine: str | None = None
+    leg_kind: Literal["base", "pyramid"] = "base"
 
 
 class TargetPortfolio(Contract):

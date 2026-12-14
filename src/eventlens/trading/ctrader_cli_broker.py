@@ -45,6 +45,7 @@ from pydantic import Field, model_validator
 
 from ..contracts import (
     AgentDecision,
+    BridgeSymbol,
     Contract,
     ExecutionReceipt,
     Identifier,
@@ -197,13 +198,13 @@ class DemoOrderIntent(Contract):
         "cancel_pending_order",
         "reconcile",
     ]
-    symbol: Literal["EURUSD"] = "EURUSD"
+    symbol: BridgeSymbol = "EURUSD"
     created_at: Timestamp
     expires_at: Timestamp
     decision_id: Identifier | None = None
     assessment_id: Identifier | None = None
     side: Literal["buy", "sell"] | None = None
-    volume_units: int | None = Field(default=None, gt=0)
+    volume_units: int | float | None = Field(default=None, gt=0)
     broker_position_id: int | None = Field(default=None, gt=0)
     broker_order_id: int | None = Field(default=None, gt=0)
     stop_loss_pips: float | None = Field(default=None, gt=0)

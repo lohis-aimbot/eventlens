@@ -958,6 +958,9 @@ def _build_policies(
             else:
                 parsed_sess = tuple(s.strip() for s in cleaned_sess.split(",") if s.strip())
                 risk_updates["allowed_entry_sessions"] = parsed_sess or None
+    raw_fomc = getattr(args, "allow_late_ny_fomc", None)
+    if raw_fomc is not None:
+        risk_updates["allow_late_ny_fomc_events"] = bool(raw_fomc)
     if risk_updates:
         risk = RiskPolicy.model_validate({**risk.model_dump(), **risk_updates})
     if exit_updates:
@@ -2062,6 +2065,12 @@ def main(argv: list[str] | None = None) -> None:
         type=str,
         default=None,
         help="Comma-separated FX sessions allowed for flat new entries (default: london,overlap; pass 'all' to disable)",
+    )
+    start_p.add_argument(
+        "--allow-late-ny-fomc",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Whitelist live Fed/FOMC monetary policy releases during late_ny (before 14:55 NY cutoff; default: enabled)",
     )
     start_p.add_argument(
         "--poll-news",

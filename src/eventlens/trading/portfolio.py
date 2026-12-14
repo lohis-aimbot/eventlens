@@ -6,7 +6,15 @@ from typing import Literal, Protocol
 
 from pydantic import Field
 
-from ..contracts import Contract, PortfolioSnapshot, TargetPortfolio, Thesis
+from ..contracts import (
+    Contract,
+    Identifier,
+    InstrumentSpec,
+    PortfolioSnapshot,
+    TargetPortfolio,
+    Thesis,
+    get_instrument_spec,
+)
 
 LOT_UNITS_EUR = Decimal("100000")
 EURUSD_PIP_VALUE_PER_EUR = Decimal("0.0001")
@@ -90,6 +98,182 @@ def compute_ex_ante_trade_risk(
         risk_budget_usd=risk_budget_usd,
         within_risk_budget=within_budget,
     )
+
+
+class InstrumentSizingResult(Contract):
+    """Broker-accurate multi-asset discrete volume sizing result with Margin-Clamp telemetry."""
+
+    instrument: Identifier
+    broker_symbol: Identifier
+    side: Literal["buy", "sell"]
+    quantity: Decimal = Field(ge=0)
+    signed_quantity: Decimal
+    entry_price: Decimal = Field(gt=0)
+    stop_loss_price: Decimal = Field(gt=0)
+    stop_distance_price: Decimal = Field(gt=0)
+    risk_budget_usd: Decimal = Field(ge=0)
+    estimated_risk_usd: Decimal = Field(ge=0)
+    margin_required_usd: Decimal = Field(ge=0)
+    free_margin_usd: Decimal = Field(ge=0)
+    margin_utilization_pct: Decimal = Field(ge=0)
+    margin_clamped: bool = False
+    pyramid_eligible: bool = False
+    pyramid_quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    skipped_reason: str | None = None
+
+
+def instrument_unit_economics_usd(
+    spec: InstrumentSpec,
+    *,
+    entry_price: Decimal,
+    stop_distance_price: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Return `(stop_and_cost_risk_per_unit_usd, margin_per_unit_usd)` for 1 unit of `spec`."""
+    if entry_price <= Decimal("0") or stop_distance_price <= Decimal("0"):
+        raise ValueError("entry_price and stop_distance_price must be positive")
+    eff_move = stop_distance_price + max(spec.round_trip_cost_price, Decimal("0"))
+    if spec.pnl_mode == "usd_base":
+        # e.g., USD/JPY: notional is in USD; 1 JPY price move on 1 USD unit = 1/entry_price USD.
+        risk_per_unit = eff_move / entry_price
+        margin_per_unit = Decimal("1") / spec.leverage
+    else:
+        # EUR/USD (usd_quote), NAS100 (index_usd), XAU/USD (metal_usd): quote currency is USD.
+        risk_per_unit = eff_move
+        margin_per_unit = entry_price / spec.leverage
+    return risk_per_unit, margin_per_unit
+
+
+def quantize_instrument_volume(
+    spec: InstrumentSpec,
+    *,
+    side: Literal["buy", "sell"],
+    equity_usd: Decimal,
+    free_margin_usd: Decimal,
+    entry_price: Decimal,
+    stop_loss_price: Decimal,
+    risk_pct: Decimal,
+    max_margin_utilization_pct: Decimal = Decimal("0.70"),
+    remaining_portfolio_risk_usd: Decimal | None = None,
+    pyramid_fraction: Decimal = Decimal("0.5"),
+) -> InstrumentSizingResult:
+    """Solve discrete broker-step volume under risk budget AND Margin-Clamp (`<= 70%` free margin).
+
+    When tight volatility stops would request more margin than `free_margin_usd * max_margin_utilization_pct`
+    (common on `USD/JPY`), smoothly clamps volume down to the largest valid broker step within margin
+    rather than discarding valid signals. Returns `quantity=0` with `skipped_reason` only if even
+    `spec.min_volume` violates the risk budget or free-margin ceiling.
+    """
+    stop_dist = abs(entry_price - stop_loss_price)
+    if (
+        equity_usd <= Decimal("0")
+        or free_margin_usd <= Decimal("0")
+        or entry_price <= Decimal("0")
+        or stop_loss_price <= Decimal("0")
+        or stop_dist <= Decimal("0")
+        or risk_pct <= Decimal("0")
+    ):
+        return InstrumentSizingResult(
+            instrument=spec.canonical_symbol,
+            broker_symbol=spec.broker_symbol,
+            side=side,
+            quantity=Decimal("0"),
+            signed_quantity=Decimal("0"),
+            entry_price=max(entry_price, Decimal("0.00001")),
+            stop_loss_price=max(stop_loss_price, Decimal("0.00001")),
+            stop_distance_price=max(stop_dist, Decimal("0.00001")),
+            risk_budget_usd=Decimal("0"),
+            estimated_risk_usd=Decimal("0"),
+            margin_required_usd=Decimal("0"),
+            free_margin_usd=max(free_margin_usd, Decimal("0")),
+            margin_utilization_pct=Decimal("0"),
+            skipped_reason="invalid_sizing_inputs",
+        )
+
+    base_budget = equity_usd * risk_pct
+    eff_budget = (
+        min(base_budget, max(remaining_portfolio_risk_usd, Decimal("0")))
+        if remaining_portfolio_risk_usd is not None
+        else base_budget
+    )
+    risk_per_unit, margin_per_unit = instrument_unit_economics_usd(
+        spec,
+        entry_price=entry_price,
+        stop_distance_price=stop_dist,
+    )
+    margin_cap_usd = max(free_margin_usd * max_margin_utilization_pct, Decimal("0"))
+
+    risk_steps = (eff_budget / risk_per_unit / spec.volume_step).to_integral_value(
+        rounding=ROUND_DOWN
+    )
+    margin_steps = (margin_cap_usd / margin_per_unit / spec.volume_step).to_integral_value(
+        rounding=ROUND_DOWN
+    )
+    max_steps = (spec.max_volume / spec.volume_step).to_integral_value(rounding=ROUND_DOWN)
+    chosen_steps = min(risk_steps, margin_steps, max_steps)
+    abs_qty = max(Decimal("0"), chosen_steps * spec.volume_step)
+    margin_clamped = risk_steps > margin_steps and margin_steps > Decimal("0")
+
+    skipped_reason: str | None = None
+    if abs_qty < spec.min_volume:
+        if remaining_portfolio_risk_usd is not None and remaining_portfolio_risk_usd <= Decimal(
+            "0"
+        ):
+            skipped_reason = "portfolio_simultaneous_risk_cap_reached"
+        elif (risk_steps * spec.volume_step) >= spec.min_volume and (
+            margin_steps * spec.volume_step
+        ) < spec.min_volume:
+            skipped_reason = "below_min_volume_after_margin_clamp"
+        else:
+            skipped_reason = "below_min_volume_for_risk_budget"
+        abs_qty = Decimal("0")
+        margin_clamped = False
+
+    est_risk_usd = (abs_qty * risk_per_unit).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    margin_req_usd = (abs_qty * margin_per_unit).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    margin_util = (
+        (margin_req_usd / free_margin_usd).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if free_margin_usd > Decimal("0")
+        else Decimal("0")
+    )
+    pyr_eligible = abs_qty >= (Decimal("2") * spec.volume_step)
+    pyr_steps = (
+        ((abs_qty * pyramid_fraction) / spec.volume_step).to_integral_value(rounding=ROUND_DOWN)
+        if pyr_eligible
+        else Decimal("0")
+    )
+    pyr_qty = pyr_steps * spec.volume_step if pyr_steps >= Decimal("1") else Decimal("0")
+    signed_qty = abs_qty if side == "buy" else -abs_qty
+
+    return InstrumentSizingResult(
+        instrument=spec.canonical_symbol,
+        broker_symbol=spec.broker_symbol,
+        side=side,
+        quantity=abs_qty,
+        signed_quantity=signed_qty,
+        entry_price=entry_price,
+        stop_loss_price=stop_loss_price,
+        stop_distance_price=stop_dist,
+        risk_budget_usd=eff_budget.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        estimated_risk_usd=est_risk_usd,
+        margin_required_usd=margin_req_usd,
+        free_margin_usd=free_margin_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        margin_utilization_pct=margin_util,
+        margin_clamped=margin_clamped,
+        pyramid_eligible=pyr_eligible and pyr_qty >= spec.min_volume,
+        pyramid_quantity=pyr_qty if pyr_qty >= spec.min_volume else Decimal("0"),
+        skipped_reason=skipped_reason,
+    )
+
+
+def quantize_instrument_volume_by_symbol(
+    symbol: str,
+    **kwargs: object,
+) -> InstrumentSizingResult:
+    """Convenience wrapper looking up `InstrumentSpec` from `DEFAULT_INSTRUMENT_SPECS`."""
+    spec = get_instrument_spec(symbol)
+    if spec is None:
+        raise ValueError(f"Unsupported multi-asset instrument: {symbol}")
+    return quantize_instrument_volume(spec, **kwargs)  # type: ignore[arg-type]
 
 
 def quantize_risk_budget_quantity_eur(
