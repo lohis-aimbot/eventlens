@@ -1260,6 +1260,36 @@
         <div class="v3-alert" id="v3FomcAlert"></div>
       </section>
 
+      <section class="card panel" id="v3LiveRuntimeCard">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title" id="v3LiveTitle">v3 多品种实时敞口 · 观察线与 Qullamaggie 持仓腿</div>
+            <div class="panel-sub" id="v3LiveSub">—</div>
+          </div>
+          <span class="pill tnum" id="v3ExposureBadge">0.0% / 12.0%</span>
+        </div>
+        <div class="v3-split-2">
+          <div>
+            <div class="evo-sub-title" id="v3WatchTitle" style="margin-bottom:6px;">活跃 Track A 观察线</div>
+            <div class="table-wrap">
+              <table>
+                <thead id="v3WatchHead"></thead>
+                <tbody id="v3WatchBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="evo-sub-title" id="v3LegsTitle" style="margin-bottom:6px;">活跃多品种 Qullamaggie 持仓腿</div>
+            <div class="table-wrap">
+              <table>
+                <thead id="v3LegsHead"></thead>
+                <tbody id="v3LegsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="card panel">
         <div class="panel-head">
           <div>
@@ -2031,6 +2061,65 @@
             ? (isZh ? "已生效 · FOMC 白名单" : "LIVE · FOMC WHITELIST")
             : (isZh ? "M1 已修复 · 待云端拉取" : "FIXED IN M1 · DEPLOY PENDING")}</span>
         `;
+
+        // Live M3 Multi-Asset Runtime Panel (open risk meter, Track A watchlines, Qullamaggie legs)
+        const v3rt = (state.snapshot && state.snapshot.v3_runtime) || {
+          enabled: false,
+          open_risk_usd: 0,
+          open_risk_pct: 0,
+          max_simultaneous_risk_pct: 12.0,
+          active_watchlines: [],
+          open_legs: [],
+        };
+        const riskPct = Number(v3rt.open_risk_pct || 0);
+        const maxRiskPct = Number(v3rt.max_simultaneous_risk_pct || 12.0);
+        el("v3LiveTitle").textContent = isZh
+          ? "v3 多品种实时敞口 · Track A 观察线与 Qullamaggie 持仓腿"
+          : "v3 Live Multi-Asset Exposure · Track A Watchlines & Qullamaggie Legs";
+        el("v3LiveSub").textContent = v3rt.enabled
+          ? (isZh
+            ? `多品种调度器已启用 · 当前组合风险 $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`
+            : `Multi-asset orchestrator active · Open stop risk $${Number(v3rt.open_risk_usd || 0).toFixed(2)} (${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%)`)
+          : (isZh
+            ? "云端当前为单品种 EUR/USD 模式（传入 --enable-v3-multi-asset --bridge-symbols EURUSD,NAS100,USDJPY,XAUUSD 后此处自动实时刷新）"
+            : "Cloud VM currently in EUR/USD mode (enable --enable-v3-multi-asset --bridge-symbols EURUSD,NAS100,USDJPY,XAUUSD for live multi-asset telemetry)");
+        const expBadge = el("v3ExposureBadge");
+        expBadge.textContent = `${riskPct.toFixed(1)}% / ${maxRiskPct.toFixed(1)}%`;
+        expBadge.className = `pill tnum ${riskPct > 8 ? "red" : (riskPct > 0 ? "blue" : "green")}`;
+
+        el("v3WatchTitle").textContent = isZh ? "活跃 Track A 观察线 (-35% 回踩 / 5m ORB)" : "Active Track A Watchlines (-35% PB / 5m ORB)";
+        el("v3WatchHead").innerHTML = `<tr>
+          <th>${isZh ? "品种" : "Asset"}</th>
+          <th>${isZh ? "方向" : "Side"}</th>
+          <th>${isZh ? "触发价" : "Trigger"}</th>
+          <th>${isZh ? "动态 SL" : "Dyn SL"}</th>
+        </tr>`;
+        const wRows = Array.isArray(v3rt.active_watchlines) ? v3rt.active_watchlines : [];
+        el("v3WatchBody").innerHTML = wRows.length
+          ? wRows.map((w) => `<tr>
+              <td><strong>${v3Esc(w.instrument)}</strong> <span class="pill">${v3Esc(w.trigger_kind)}</span></td>
+              <td><span class="pill ${w.side === "buy" ? "green" : "red"}">${v3Esc(String(w.side || "").toUpperCase())}</span></td>
+              <td class="tnum">${v3Esc(w.trigger_price)}</td>
+              <td class="tnum">${v3Esc(w.stop_loss_price)}</td>
+            </tr>`).join("")
+          : `<tr><td colspan="4" class="empty-state">${isZh ? "暂无待触发多品种观察线" : "No active multi-asset watchlines"}</td></tr>`;
+
+        el("v3LegsTitle").textContent = isZh ? "活跃多品种 Qullamaggie 持仓腿" : "Open Multi-Asset Qullamaggie Legs";
+        el("v3LegsHead").innerHTML = `<tr>
+          <th>${isZh ? "品种 / 引擎" : "Asset / Engine"}</th>
+          <th>${isZh ? "方向 / 手数" : "Side / Qty"}</th>
+          <th>${isZh ? "现止损 / 状态" : "Active SL / State"}</th>
+          <th>${isZh ? "敞口" : "Risk"}</th>
+        </tr>`;
+        const legRows = Array.isArray(v3rt.open_legs) ? v3rt.open_legs : [];
+        el("v3LegsBody").innerHTML = legRows.length
+          ? legRows.map((l) => `<tr>
+              <td><strong>${v3Esc(l.instrument)}</strong> · ${v3Esc(l.engine)}</td>
+              <td class="tnum"><span class="pill ${l.side === "buy" ? "green" : "red"}">${v3Esc(String(l.side || "").toUpperCase())}</span> ${v3Esc(l.open_quantity)}</td>
+              <td class="tnum">${v3Esc(l.active_stop_price)} ${l.be_armed ? '<span class="pill green">BE</span>' : ""} ${l.pyramid_added ? '<span class="pill blue">PYR</span>' : ""}</td>
+              <td class="tnum">$${Number(l.open_risk_usd || 0).toFixed(2)}</td>
+            </tr>`).join("")
+          : `<tr><td colspan="4" class="empty-state">${isZh ? "暂无活跃多品种持仓腿" : "No open multi-asset legs"}</td></tr>`;
 
         if (!b) {
           el("v3AuditBody").innerHTML = `<tr><td colspan="7" class="empty-state">${v3Esc(state.v3BenchErr || (isZh ? "正在加载 2026-12 多品种基准数据…" : "Loading 2026-12 benchmark JSON…"))}</td></tr>`;

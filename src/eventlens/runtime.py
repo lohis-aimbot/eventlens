@@ -2641,7 +2641,9 @@ class ShadowRunner:
         observer_store: ObserverStore | None = None,
         quote_store: QuoteStore | None = None,
         quote_bridge_dir: Path | None = None,
+        bridge_symbols: tuple[str, ...] = ("EURUSD",),
         ctrader_cli_demo_adapter: Any = None,
+        v3_orchestrator: Any = None,
         enforce_fx_weekend_pause: bool = False,
         news_source: Any = None,
         basis: Basis = "live_poll",
@@ -2673,7 +2675,11 @@ class ShadowRunner:
         self.observer_store = observer_store
         self.quote_store = quote_store
         self.quote_bridge_dir = quote_bridge_dir
+        self.bridge_symbols = tuple(
+            dict.fromkeys(s.strip().upper() for s in bridge_symbols if s.strip())
+        ) or ("EURUSD",)
         self.ctrader_cli_demo_adapter = ctrader_cli_demo_adapter
+        self.v3_orchestrator = v3_orchestrator
         self.enforce_fx_weekend_pause = enforce_fx_weekend_pause
         self.news_source = news_source
         self.basis: Basis = basis
@@ -2749,13 +2755,17 @@ class ShadowRunner:
             now_init = _utc(self.clock())
             prune_old_bridge_quote_files(self.quote_bridge_dir, now_utc=now_init)
             self._last_bridge_prune_at = now_init
-            self._quote_tail = DirectoryTail(self.quote_bridge_dir)
+            self._quote_tail = DirectoryTail(
+                self.quote_bridge_dir,
+                max_active_files=max(4, len(self.bridge_symbols) * 4),
+            )
             self._quote_collector = DemoQuoteCollector(
                 self.quote_store,
                 now_init,
                 allow_multiple_sessions=True,
                 allow_unclean_session_rollover=True,
                 max_start_handshake_age_seconds=3600.0,
+                allowed_symbols=frozenset(self.bridge_symbols),
             )
             self._attach_active_bridge_session(now_init, BridgeStart, BridgeQuote)
         self.ledger.stop_reason_provider = self._active_stop_reason
@@ -2816,17 +2826,19 @@ class ShadowRunner:
         )
         if not candidates:
             return
-        newest: Path | None = None
-        newest_stat: Any = None
-        newest_info: tuple[bytes, bytes, int, list[bytes], bytes] | None = None
+        allowed_syms = set(self.bridge_symbols)
+        attached_syms: set[str] = set()
         for cand in candidates:
+            if len(attached_syms) >= len(allowed_syms):
+                break
             try:
                 st = cand.stat()
                 info = self._read_bridge_head_and_tail(cand, st.st_size)
                 if info is None:
                     continue
-                first_line, _, _, tail_lines, _ = info
-                if json.loads(first_line.decode("utf-8")).get("kind") != "start":
+                first_line, remainder, consumed_offset, tail_lines, _ = info
+                first_obj = json.loads(first_line.decode("utf-8"))
+                if first_obj.get("kind") != "start":
                     continue
                 if any(
                     b'"stop"' in ln and json.loads(ln.decode("utf-8")).get("kind") == "stop"
@@ -2834,47 +2846,39 @@ class ShadowRunner:
                     if ln
                 ):
                     continue
-                newest = cand
-                newest_stat = st
-                newest_info = info
-                break
-            except Exception:
-                continue
-        if newest is None or newest_stat is None or newest_info is None:
-            return
-        try:
-            first_line, remainder, consumed_offset, tail_lines, _ = newest_info
-            first_obj = json.loads(first_line.decode("utf-8"))
-            start_item = start_cls.model_validate(first_obj)
-            if now > start_item.started_at + timedelta(seconds=start_item.duration_seconds):
-                return
-            self._quote_tail.ignored.discard(newest)
-            self._quote_tail.files[newest] = (newest_stat.st_ino, consumed_offset, remainder)
-            already_exists = self.quote_store.has_session(str(start_item.session_id))
-            if not already_exists:
-                self.quote_store.start(start_item, now, basis="live_poll")
-                self._quote_bridge_counts["start"] += 1
-            self._quote_collector.session = start_item
-            self._quote_collector.stopped = False
-            if quote_cls is not None and tail_lines:
-                last_seq = self.quote_store.last_sequence(str(start_item.session_id))
-                for raw_ln_b in tail_lines:
-                    if not raw_ln_b:
-                        continue
-                    raw_ln = raw_ln_b.decode("utf-8")
-                    obj = json.loads(raw_ln)
-                    if obj.get("kind") != "quote":
-                        continue
-                    seq_val = int(obj.get("sequence", 0))
-                    if seq_val <= last_seq:
-                        continue
-                    q_item = quote_cls.model_validate(obj)
-                    if now - q_item.source_at <= timedelta(seconds=5):
-                        self.quote_store.record(q_item, now, raw_ln)
-                        self._quote_bridge_counts["quote"] += 1
-                        last_seq = seq_val
-        except Exception as exc:
-            logger.warning("attach_active_bridge_session_skipped: %s", exc)
+                start_item = start_cls.model_validate(first_obj)
+                if start_item.symbol not in allowed_syms or start_item.symbol in attached_syms:
+                    continue
+                if now > start_item.started_at + timedelta(seconds=start_item.duration_seconds):
+                    continue
+                self._quote_tail.ignored.discard(cand)
+                self._quote_tail.files[cand] = (st.st_ino, consumed_offset, remainder)
+                already_exists = self.quote_store.has_session(str(start_item.session_id))
+                if not already_exists:
+                    self.quote_store.start(start_item, now, basis="live_poll")
+                    self._quote_bridge_counts["start"] += 1
+                self._quote_collector.session = start_item
+                self._quote_collector.stopped = False
+                attached_syms.add(start_item.symbol)
+                if quote_cls is not None and tail_lines:
+                    last_seq = self.quote_store.last_sequence(str(start_item.session_id))
+                    for raw_ln_b in tail_lines:
+                        if not raw_ln_b:
+                            continue
+                        raw_ln = raw_ln_b.decode("utf-8")
+                        obj = json.loads(raw_ln)
+                        if obj.get("kind") != "quote":
+                            continue
+                        seq_val = int(obj.get("sequence", 0))
+                        if seq_val <= last_seq:
+                            continue
+                        q_item = quote_cls.model_validate(obj)
+                        if now - q_item.source_at <= timedelta(seconds=5):
+                            self.quote_store.record(q_item, now, raw_ln)
+                            self._quote_bridge_counts["quote"] += 1
+                            last_seq = seq_val
+            except Exception as exc:
+                logger.warning("attach_active_bridge_session_skipped: %s", exc)
 
     def _active_stop_reason(self, now: datetime | None = None) -> str | None:
         check_now = _utc(now or self.clock())
@@ -3181,6 +3185,7 @@ class ShadowRunner:
                     )
                     self.runtime.state_store.append_audit(rec)
                     await self.runtime.audit_sink.append(rec)
+            await self._step_v3_orchestrator(now=check_now)
             return 0, exit_fills
 
         expired = await asyncio.to_thread(self.ledger.expire_pending_orders, now=now)
@@ -3210,7 +3215,45 @@ class ShadowRunner:
                 await self.runtime.audit_sink.append(rec)
         if self.ctrader_cli_demo_adapter is not None:
             await asyncio.to_thread(self.ctrader_cli_demo_adapter.reconcile)
+        await self._step_v3_orchestrator(now=check_now)
         return expired, exit_fills
+
+    async def _step_v3_orchestrator(self, *, now: datetime) -> None:
+        """Advance multi-asset Track A watchlines, Track B XAU/USD ORB, and Qullamaggie exits."""
+        if self.v3_orchestrator is None:
+            return
+        try:
+            market = await asyncio.to_thread(self._current_market)
+            port = await self.runtime._snapshot_portfolio(market)
+            free_margin = port.equity
+            is_live = False
+            if self.ctrader_cli_demo_adapter is not None:
+                snap_rec = await asyncio.to_thread(self.ctrader_cli_demo_adapter.reconcile)
+                if snap_rec.broker_equity_usd is not None and snap_rec.broker_equity_usd > Decimal(
+                    "0"
+                ):
+                    used = snap_rec.broker_margin_used_usd or Decimal("0")
+                    free_margin = max(Decimal("0"), snap_rec.broker_equity_usd - used)
+                halted = getattr(self.ctrader_cli_demo_adapter, "halted_reason", None)
+                if halted and "live_account" in str(halted):
+                    is_live = True
+            await asyncio.to_thread(
+                self.v3_orchestrator.step_qullamaggie_exits,
+                portfolio=port,
+                free_margin_usd=free_margin,
+                is_live_account=is_live,
+                now=now,
+            )
+            if self._active_stop_reason(now) is None:
+                await asyncio.to_thread(
+                    self.v3_orchestrator.step_watchlines_and_orb,
+                    portfolio=port,
+                    free_margin_usd=free_margin,
+                    is_live_account=is_live,
+                    now=now,
+                )
+        except Exception as exc:
+            logger.warning("v3_orchestrator_step_warning: %s", exc)
 
     async def step_events(self) -> tuple[RuntimeCycleResult, ...]:
         """Scan ObserverStore for unprocessed revisions, reconcile bound/in-progress cycles, bundle simultaneous releases durably, and run cycles."""
@@ -3441,6 +3484,22 @@ class ShadowRunner:
                     timeout=self.llm_timeout_seconds,
                 )
                 results.append(cycle_res)
+                if (
+                    self.v3_orchestrator is not None
+                    and cycle_res.decision is not None
+                    and not cycle_res.reused
+                ):
+                    try:
+                        v3_port = await self.runtime._snapshot_portfolio(self._current_market())
+                        await asyncio.to_thread(
+                            self.v3_orchestrator.on_macro_catalyst_decision,
+                            event=ev_obj,
+                            decision=cycle_res.decision,
+                            equity_usd=v3_port.equity,
+                            now=_utc(self.clock()),
+                        )
+                    except Exception as exc:
+                        logger.warning("v3_macro_route_warning: %s", exc)
                 if is_bundled and self.runtime.state_store is not None:
                     b_state = self.runtime.state_store.get_event_state(ev_obj.event_id)
                     if _is_exhausted_or_terminal(b_state):

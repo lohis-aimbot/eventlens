@@ -1305,13 +1305,16 @@ def build_dashboard_snapshot(
     cli_demo_db: Path | None = None,
     evolution_db: Path | None = None,
     active_strategy_path: Path | None = None,
+    v3_state_db: Path | None = None,
     vm_status: str = "running",
     max_decisions: int = 80,
 ) -> dict[str, Any]:
     """Assemble a sanitized, read-only dashboard snapshot from local EventLens SQLite stores."""
     from .evolution import load_evolution_dashboard_summary
+    from .trading.v3_orchestrator import inspect_v3_orchestrator_readonly
 
     eff_cli_db = cli_demo_db or (shadow_db.parent / "cli-demo-broker.sqlite")
+    eff_v3_db = v3_state_db or (shadow_db.parent / "v3-multi-asset.sqlite")
     eff_evo_db = (
         evolution_db if evolution_db is not None else (shadow_db.parent / "evolution.sqlite")
     )
@@ -1422,6 +1425,7 @@ def build_dashboard_snapshot(
         raw_eq = account.get("equity_usd")
         ladder_eq = Decimal(str(raw_eq)) if raw_eq is not None else Decimal("163.82")
         ladder_status = CapitalLadderPolicy().evaluate_tier(ladder_eq)
+        v3_runtime = inspect_v3_orchestrator_readonly(eff_v3_db, equity_usd=ladder_eq)
 
         return {
             "schema_version": DASHBOARD_SCHEMA_VERSION,
@@ -1462,6 +1466,16 @@ def build_dashboard_snapshot(
                 "exit_mode": ladder_status.exit_mode,
                 "distance_to_phase2_usd": float(ladder_status.distance_to_phase2_usd),
                 "distance_to_phase3_usd": float(ladder_status.distance_to_phase3_usd),
+            },
+            "v3_runtime": v3_runtime
+            or {
+                "enabled": False,
+                "open_risk_usd": 0.0,
+                "open_risk_pct": 0.0,
+                "max_simultaneous_risk_pct": 12.0,
+                "active_watchlines": [],
+                "open_legs": [],
+                "recent_events": [],
             },
             "evolution": evo_summary,
             "account": account,

@@ -1632,6 +1632,7 @@ async def _run_command(args: argparse.Namespace) -> dict[str, Any]:
             else None
         )
         cli_demo_adapter: Any = None
+        v3_orchestrator: Any = None
         try:
             runner_ref: list[ShadowRunner] = []
 
@@ -1820,13 +1821,42 @@ async def _run_command(args: argparse.Namespace) -> dict[str, Any]:
             elif reloader is not None:
                 reloader.reload_if_changed(has_open_exposure=False)
             continuous_mode = bool(getattr(args, "continuous", False))
+            raw_bridge_syms = getattr(args, "bridge_symbols", None)
+            bridge_syms = (
+                tuple(
+                    dict.fromkeys(
+                        s.strip().upper() for s in str(raw_bridge_syms).split(",") if s.strip()
+                    )
+                )
+                if raw_bridge_syms
+                else ("EURUSD",)
+            ) or ("EURUSD",)
+            if bool(getattr(args, "enable_v3_multi_asset", False)) and qstore is not None:
+                from .contracts import canonicalize_instrument
+                from .trading.v3_orchestrator import MultiAssetV3Orchestrator
+
+                v3_state_db: Path = getattr(args, "v3_state_db", None) or (
+                    args.shadow_db.parent / "v3-multi-asset.sqlite"
+                )
+                if len(bridge_syms) == 1 and bridge_syms == ("EURUSD",):
+                    bridge_syms = ("EURUSD", "NAS100", "USDJPY", "XAUUSD")
+                v3_instruments = tuple(canonicalize_instrument(s) for s in bridge_syms)
+                v3_orchestrator = MultiAssetV3Orchestrator(
+                    state_db_path=v3_state_db,
+                    quote_store=qstore,
+                    demo_adapter=cli_demo_adapter,
+                    instruments=v3_instruments,
+                    basis=basis,
+                )
             runner = ShadowRunner(
                 runtime=runtime,
                 ledger=ledger,
                 observer_store=ostore,
                 quote_store=qstore,
                 quote_bridge_dir=quote_bridge_dir,
+                bridge_symbols=bridge_syms,
                 ctrader_cli_demo_adapter=cli_demo_adapter,
+                v3_orchestrator=v3_orchestrator,
                 enforce_fx_weekend_pause=continuous_mode,
                 news_source=active_news_source,
                 basis=basis,
@@ -1874,6 +1904,8 @@ async def _run_command(args: argparse.Namespace) -> dict[str, Any]:
                     except Exception:
                         pass
         finally:
+            if v3_orchestrator is not None:
+                v3_orchestrator.close()
             if cli_demo_adapter is not None:
                 cli_demo_adapter.close()
             if qstore is not None:
@@ -2071,6 +2103,24 @@ def main(argv: list[str] | None = None) -> None:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Whitelist live Fed/FOMC monetary policy releases during late_ny (before 14:55 NY cutoff; default: enabled)",
+    )
+    start_p.add_argument(
+        "--bridge-symbols",
+        type=str,
+        default=None,
+        help="Comma-separated cTrader bridge symbols to ingest (e.g. EURUSD,NAS100,USDJPY,XAUUSD; default: EURUSD)",
+    )
+    start_p.add_argument(
+        "--enable-v3-multi-asset",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable Blueprint v3 Multi-Asset Orchestrator (Track A macro router + Track B XAUUSD 15m-ORB + Qullamaggie exits)",
+    )
+    start_p.add_argument(
+        "--v3-state-db",
+        type=Path,
+        default=None,
+        help="SQLite path for v3 multi-asset watchlines & Qullamaggie legs (default: <shadow-db-dir>/v3-multi-asset.sqlite)",
     )
     start_p.add_argument(
         "--poll-news",

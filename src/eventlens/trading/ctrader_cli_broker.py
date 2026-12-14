@@ -44,6 +44,7 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 
 from ..contracts import (
+    SUPPORTED_BRIDGE_SYMBOLS,
     AgentDecision,
     BridgeSymbol,
     Contract,
@@ -55,10 +56,11 @@ from ..contracts import (
     RiskAssessment,
     TargetPortfolio,
     Timestamp,
+    get_instrument_spec,
 )
 from ..quotes import EURUSD_PIP, validate_market_quote
 from .execution import ProtectiveExitPolicy, ShadowFill
-from .risk import RiskPolicy, is_in_daily_close_window
+from .risk import PortfolioRiskAssessment, RiskPolicy, is_in_daily_close_window
 
 OrderLifecycleStatus = Literal[
     "outbox_pending",
@@ -178,6 +180,36 @@ def _parse_decimal_strict(raw: Any) -> Decimal | None:
     return val
 
 
+def _norm_vol_num(val: Decimal) -> int | float:
+    """Return exact `int` when whole (e.g. 1000 EUR / 1 oz), else `float` (e.g. 0.1 NAS100)."""
+    rounded = val.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if abs(val - rounded) <= Decimal("1e-9"):
+        return int(rounded)
+    return float(val.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+
+
+def _parse_volume_units_strict(raw: Any, *, allow_zero: bool = False) -> int | float | None:
+    """Parse positive broker volume units (supports both integer FX lots and fractional 0.1 index lots)."""
+    dec = _parse_decimal_strict(raw)
+    if dec is None:
+        return None
+    if allow_zero:
+        if dec < Decimal("0"):
+            return None
+    elif dec <= Decimal("0"):
+        return None
+    if dec > Decimal(_INT64_MAX):
+        return None
+    return _norm_vol_num(dec)
+
+
+def _to_vol_dec(raw: Any) -> Decimal:
+    dec = _parse_decimal_strict(raw)
+    if dec is None or dec < Decimal("0"):
+        return Decimal("0")
+    return dec
+
+
 def _format_price_clean(val: Decimal) -> str:
     quant = val.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
     txt = format(quant.normalize(), "f")
@@ -224,7 +256,7 @@ class DemoBrokerPosition(Contract):
     broker_position_id: int = Field(gt=0)
     symbol: Identifier = "EURUSD"
     side: Literal["buy", "sell"]
-    volume_units: int = Field(gt=0)
+    volume_units: int | float = Field(gt=0)
     entry_price: Decimal = Field(gt=0)
     stop_loss: Decimal | None = None
     take_profit: Decimal | None = None
@@ -971,7 +1003,7 @@ class CTraderCliDemoBrokerAdapter:
             if rec.blocks_new_risk:
                 raise DemoBrokerSafetyError("New risk blocked by Demo reconciliation")
             open_rows = self.db.execute(
-                "SELECT side, volume_units FROM demo_broker_positions WHERE status='open'"
+                "SELECT side, volume_units FROM demo_broker_positions WHERE status='open' AND symbol='EURUSD'"
             ).fetchall()
             curr_signed = sum(
                 int(r["volume_units"]) if str(r["side"]) == "buy" else -int(r["volume_units"])
@@ -1009,11 +1041,156 @@ class CTraderCliDemoBrokerAdapter:
             reason="demo_intent_submitted",
         )
 
+    def submit_portfolio_market_order(
+        self,
+        *,
+        assessment: PortfolioRiskAssessment,
+        client_intent_id: str,
+        stop_loss_price: Decimal,
+        entry_price: Decimal,
+        take_profit_pips: float | None = None,
+        intent_ttl_seconds: float | None = None,
+    ) -> str:
+        """Submit a multi-symbol Demo market order approved by `PortfolioHardRiskEngine`."""
+        now = _utc_now(self.clock)
+        if assessment.outcome != "approve" or assessment.approved_quantity is None:
+            raise DemoBrokerSafetyError(
+                f"Refusing multi-asset Demo order without approved PortfolioRiskAssessment: {assessment.reasons}"
+            )
+        broker_sym = str(assessment.broker_symbol).strip().upper()
+        if broker_sym not in SUPPORTED_BRIDGE_SYMBOLS:
+            raise DemoBrokerSafetyError(f"Unsupported multi-asset bridge symbol: {broker_sym}")
+        spec = get_instrument_spec(broker_sym)
+        if spec is None:
+            raise DemoBrokerSafetyError(f"Missing InstrumentSpec for {broker_sym}")
+        abs_qty = abs(assessment.approved_quantity)
+        if abs_qty < spec.min_volume:
+            raise DemoBrokerSafetyError(
+                f"Approved quantity {abs_qty} below min_volume {spec.min_volume} for {broker_sym}"
+            )
+        vol_num = _norm_vol_num(abs_qty)
+        sl_dist = abs(entry_price - stop_loss_price)
+        if sl_dist <= Decimal("0"):
+            raise DemoBrokerSafetyError("stop_loss_price must differ strictly from entry_price")
+        sl_pips = float((sl_dist / spec.pip_size).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+        if sl_pips <= 0.0:
+            raise DemoBrokerSafetyError("Computed stop_loss_pips must be positive")
+
+        with self._lock:
+            existing = self.db.execute(
+                "SELECT status, side FROM demo_broker_intents WHERE client_intent_id=?",
+                (client_intent_id,),
+            ).fetchone()
+            if existing is not None:
+                self._ensure_orders_permitted_locked(risk_increasing=False)
+                if str(existing["status"]) == "outbox_pending":
+                    with self.db:
+                        self._flush_outbox_locked(now, is_startup_recovery=False)
+                return client_intent_id
+
+        rec = self.reconcile()
+        now = _utc_now(self.clock)
+        eff_ttl = (
+            float(intent_ttl_seconds)
+            if intent_ttl_seconds is not None and float(intent_ttl_seconds) > 0
+            else self.max_intent_ttl_seconds
+        )
+        intent = DemoOrderIntent(
+            client_intent_id=client_intent_id,
+            intent_type="market_order",
+            symbol=broker_sym,
+            created_at=now,
+            expires_at=now + timedelta(seconds=eff_ttl),
+            assessment_id=assessment.assessment_id,
+            side=assessment.side,
+            volume_units=vol_num,
+            stop_loss_pips=sl_pips,
+            take_profit_pips=take_profit_pips,
+        )
+        with self._lock:
+            self._ensure_orders_permitted_locked(risk_increasing=True)
+            if rec.drift_reasons or self._halted_reason or self._manual_unlock_required:
+                raise DemoBrokerSafetyError(
+                    f"New multi-asset risk blocked by Demo reconciliation: {','.join(rec.drift_reasons) or self._halted_reason or 'halted'}"
+                )
+            if rec.allow_demo_orders is not True or rec.blocks_new_risk:
+                raise DemoBrokerSafetyError("Demo orders disabled or blocked by reconciliation")
+            with self.db:
+                self._stage_outbox_locked(intent, now)
+            with self.db:
+                self._flush_outbox_locked(now, is_startup_recovery=False)
+        return client_intent_id
+
+    def submit_modify_protection(
+        self,
+        *,
+        broker_position_id: int,
+        stop_loss_price: Decimal | None = None,
+        take_profit_price: Decimal | None = None,
+        client_intent_id: str | None = None,
+        ttl_seconds: float | None = None,
+        protective_reason: str | None = None,
+    ) -> str:
+        """Modify broker-side absolute SL/TP (e.g. Qullamaggie +1R Break-Even) on an open Demo position."""
+        if broker_position_id <= 0:
+            raise DemoBrokerSafetyError("modify_protection requires broker_position_id > 0")
+        if stop_loss_price is None and take_profit_price is None:
+            raise DemoBrokerSafetyError(
+                "modify_protection requires stop_loss_price or take_profit_price"
+            )
+        now = _utc_now(self.clock)
+        eff_ttl = (
+            float(ttl_seconds)
+            if ttl_seconds is not None and float(ttl_seconds) > 0
+            else self.protective_intent_ttl_seconds
+        )
+        with self._lock:
+            if self._halted_reason is not None and "live_account" in self._halted_reason:
+                raise LiveAccountForbiddenError(self._halted_reason)
+            self._ensure_orders_permitted_locked(risk_increasing=False)
+            pos_row = self.db.execute(
+                "SELECT symbol, status FROM demo_broker_positions WHERE broker_position_id=?",
+                (broker_position_id,),
+            ).fetchone()
+            if pos_row is None or pos_row["status"] != "open":
+                raise DemoBrokerSafetyError(
+                    f"Cannot modify unknown or already-closed broker_position_id={broker_position_id}"
+                )
+            pos_symbol = str(pos_row["symbol"] or "EURUSD").strip().upper()
+            intent_id = client_intent_id or f"mod-{broker_position_id}-{uuid4().hex[:8]}"
+            existing = self.db.execute(
+                "SELECT status FROM demo_broker_intents WHERE client_intent_id=?",
+                (intent_id,),
+            ).fetchone()
+            if existing is not None:
+                if str(existing["status"]) == "outbox_pending":
+                    with self.db:
+                        self._flush_outbox_locked(now, is_startup_recovery=False)
+                return intent_id
+            intent = DemoOrderIntent(
+                client_intent_id=intent_id,
+                intent_type="modify_protection",
+                symbol=pos_symbol,
+                created_at=now,
+                expires_at=now + timedelta(seconds=eff_ttl),
+                broker_position_id=broker_position_id,
+                stop_loss_price=float(stop_loss_price) if stop_loss_price is not None else None,
+                take_profit_price=float(take_profit_price)
+                if take_profit_price is not None
+                else None,
+                protective_reason=protective_reason,
+            )
+            with self.db:
+                self._stage_outbox_locked(intent, now)
+            with self.db:
+                self._flush_outbox_locked(now, is_startup_recovery=False)
+        return intent_id
+
     def submit_close_position(
         self,
         *,
         broker_position_id: int,
-        volume_units: int | None = None,
+        volume_units: int | float | None = None,
         client_intent_id: str | None = None,
         decision_id: str | None = None,
         assessment_id: str | None = None,
@@ -1063,7 +1240,7 @@ class CTraderCliDemoBrokerAdapter:
                         return str(in_flight_close["client_intent_id"])
 
             pos_row = self.db.execute(
-                "SELECT status, volume_units FROM demo_broker_positions WHERE broker_position_id=?",
+                "SELECT symbol, status, volume_units FROM demo_broker_positions WHERE broker_position_id=?",
                 (broker_position_id,),
             ).fetchone()
             if pos_row is None or pos_row["status"] != "open":
@@ -1071,10 +1248,12 @@ class CTraderCliDemoBrokerAdapter:
                     f"Cannot close unknown or already-closed broker_position_id={broker_position_id}"
                 )
 
+            pos_symbol = str(pos_row["symbol"] or "EURUSD").strip().upper()
             intent_id = client_intent_id or f"close-{broker_position_id}-{uuid4().hex[:8]}"
             intent = DemoOrderIntent(
                 client_intent_id=intent_id,
                 intent_type="close_position",
+                symbol=pos_symbol,
                 created_at=now,
                 expires_at=expires_at,
                 decision_id=decision_id,
@@ -1303,7 +1482,10 @@ class CTraderCliDemoBrokerAdapter:
                     else None
                 )
             )
-            filled_units = int(ev.get("filled_units", 0) or 0)
+            filled_units_parsed = _parse_volume_units_strict(
+                ev.get("filled_units", 0), allow_zero=True
+            )
+            filled_units = filled_units_parsed if filled_units_parsed is not None else 0
             fill_px = str(ev["fill_price"]) if ev.get("fill_price") is not None else None
             sl_conf = int(bool(ev.get("sl_confirmed", False)))
             tp_conf = int(bool(ev.get("tp_confirmed", False)))
@@ -1321,7 +1503,11 @@ class CTraderCliDemoBrokerAdapter:
                     WHERE client_intent_id=?""",
                     (status, filled_units, pos_id, fill_px, sl_conf, tp_conf, now.isoformat(), cid),
                 )
-                side = str(ev.get("side") or json.loads(intent_row["intent_json"]).get("side"))
+                intent_obj = json.loads(intent_row["intent_json"])
+                pos_symbol = (
+                    str(ev.get("symbol") or intent_obj.get("symbol") or "EURUSD").strip().upper()
+                )
+                side = str(ev.get("side") or intent_obj.get("side"))
                 open_comm = (
                     str(ev["commission_usd"]) if ev.get("commission_usd") is not None else None
                 )
@@ -1331,7 +1517,7 @@ class CTraderCliDemoBrokerAdapter:
                         initial_volume_units, volume_units, priced_closed_units, unpriced_closed_units,
                         entry_price, stop_loss, take_profit, sl_confirmed, tp_confirmed,
                         label, status, opened_at, open_commission_usd
-                    ) VALUES (?, ?, 'EURUSD', ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
                     ON CONFLICT(broker_position_id) DO UPDATE SET
                         initial_volume_units=MAX(demo_broker_positions.initial_volume_units, excluded.initial_volume_units),
                         volume_units=excluded.volume_units,
@@ -1344,6 +1530,7 @@ class CTraderCliDemoBrokerAdapter:
                     (
                         pos_id,
                         cid,
+                        pos_symbol,
                         side,
                         filled_units,
                         filled_units,
@@ -1391,11 +1578,14 @@ class CTraderCliDemoBrokerAdapter:
                     ORDER BY closing_time ASC, closing_deal_id ASC""",
                     (cid,),
                 ).fetchall()
-                cid_priced_u = sum(int(d["volume_units"]) for d in cid_deals)
+                cid_priced_dec = sum(
+                    (_to_vol_dec(d["volume_units"]) for d in cid_deals), Decimal("0")
+                )
+                cid_priced_u = _norm_vol_num(cid_priced_dec)
                 if (
                     status == "position_closed_unpriced"
-                    or acc["unpriced_closed_units"] > 0
-                    or cid_priced_u <= 0
+                    or _to_vol_dec(acc["unpriced_closed_units"]) > Decimal("0")
+                    or cid_priced_dec <= Decimal("0")
                 ):
                     err_code = str(ev.get("error_code") or "broker_history_deal_pending_reconcile")
                     self.db.execute(
@@ -1407,11 +1597,19 @@ class CTraderCliDemoBrokerAdapter:
                         (cid_priced_u, pos_id, err_code, now.isoformat(), cid),
                     )
                 else:
-                    cid_vwap = sum(
-                        Decimal(int(d["volume_units"])) * Decimal(str(d["closing_price"]))
-                        for d in cid_deals
-                    ) / Decimal(cid_priced_u)
-                    eff_close_status = "filled" if rem_units == 0 else "partial"
+                    cid_vwap = (
+                        sum(
+                            (
+                                _to_vol_dec(d["volume_units"]) * Decimal(str(d["closing_price"]))
+                                for d in cid_deals
+                            ),
+                            Decimal("0"),
+                        )
+                        / cid_priced_dec
+                    )
+                    eff_close_status = (
+                        "filled" if _to_vol_dec(rem_units) == Decimal("0") else "partial"
+                    )
                     self.db.execute(
                         """UPDATE demo_broker_intents
                         SET status=?, filled_units=?,
@@ -1435,6 +1633,16 @@ class CTraderCliDemoBrokerAdapter:
                     WHERE client_intent_id=?""",
                     (status, filled_units, pos_id, fill_px, sl_conf, tp_conf, now.isoformat(), cid),
                 )
+                if intent_type == "modify_protection" and status == "filled" and pos_id is not None:
+                    self.db.execute(
+                        """UPDATE demo_broker_positions
+                        SET stop_loss=COALESCE(?, stop_loss),
+                            take_profit=COALESCE(?, take_profit),
+                            sl_confirmed=?,
+                            tp_confirmed=?
+                        WHERE broker_position_id=?""",
+                        (ev.get("stop_loss"), ev.get("take_profit"), sl_conf, tp_conf, pos_id),
+                    )
 
     def _ingest_close_deal_locked(
         self,
@@ -1466,12 +1674,10 @@ class CTraderCliDemoBrokerAdapter:
             return None
 
         symbol = str(raw_deal.get("symbol") or "EURUSD").strip().upper()
-        if symbol != "EURUSD":
+        if symbol not in SUPPORTED_BRIDGE_SYMBOLS:
             return None
 
-        vol_units = parse_strict_int64_account_number(
-            raw_deal.get("volume_units"), allow_zero=False
-        )
+        vol_units = _parse_volume_units_strict(raw_deal.get("volume_units"), allow_zero=False)
         close_px = _parse_decimal_strict(raw_deal.get("closing_price"))
         close_dt = _parse_iso_utc(raw_deal.get("closing_time") or raw_deal.get("closed_at"))
         gross_pnl = _parse_decimal_strict(raw_deal.get("gross_profit_usd"))
@@ -1521,16 +1727,22 @@ class CTraderCliDemoBrokerAdapter:
                 ):
                     return None
                 entry_dt_opt = _parse_iso_utc(raw_deal.get("entry_time")) or close_dt
-                init_adopt_u = max(int(matched_open_intent["requested_units"] or 0), vol_units)
+                init_adopt_u = _norm_vol_num(
+                    max(
+                        _to_vol_dec(matched_open_intent["requested_units"]),
+                        _to_vol_dec(vol_units),
+                    )
+                )
                 self.db.execute(
                     """INSERT INTO demo_broker_positions (
                         broker_position_id, client_intent_id, symbol, side,
                         initial_volume_units, volume_units, priced_closed_units, unpriced_closed_units,
                         entry_price, sl_confirmed, tp_confirmed, label, status, opened_at
-                    ) VALUES (?, ?, 'EURUSD', ?, ?, 0, 0, ?, ?, 1, 0, ?, 'position_closed_unpriced', ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 1, 0, ?, 'position_closed_unpriced', ?)""",
                     (
                         broker_position_id,
                         matched_open_cid,
+                        symbol,
                         raw_side_opt,
                         init_adopt_u,
                         init_adopt_u,
@@ -1595,11 +1807,11 @@ class CTraderCliDemoBrokerAdapter:
                     "SELECT COALESCE(SUM(volume_units), 0) AS s FROM demo_broker_close_deals WHERE client_intent_id=?",
                     (cand_cid,),
                 ).fetchone()
-                linked_u = int(linked_row["s"]) if linked_row is not None else 0
+                linked_u = _to_vol_dec(linked_row["s"]) if linked_row is not None else Decimal("0")
                 req_u = (
-                    int(cand["requested_units"])
+                    _to_vol_dec(cand["requested_units"])
                     if cand["requested_units"] is not None
-                    else int(
+                    else _to_vol_dec(
                         pos_row["initial_volume_units"] or pos_row["volume_units"] or vol_units
                     )
                 )
@@ -1614,11 +1826,12 @@ class CTraderCliDemoBrokerAdapter:
                 volume_units, entry_price, closing_price, closing_time,
                 gross_profit_usd, net_profit_usd, commissions_usd, swap_usd,
                 label, source, recorded_at
-            ) VALUES (?, ?, ?, 'EURUSD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 closing_deal_id,
                 broker_position_id,
                 resolved_intent_id,
+                symbol,
                 deal_side,
                 vol_units,
                 str(entry_px_deal) if entry_px_deal is not None else str(pos_row["entry_price"]),
@@ -1640,9 +1853,9 @@ class CTraderCliDemoBrokerAdapter:
         pos_id: int,
         now: datetime,
         *,
-        current_open_units: int | None = None,
+        current_open_units: int | float | None = None,
         closed_by_intent: bool = False,
-    ) -> dict[str, int]:
+    ) -> dict[str, int | float]:
         """Reconcile `demo_broker_positions` and awaiting `close_position` intents from `demo_broker_close_deals`."""
         pos_row = self.db.execute(
             "SELECT * FROM demo_broker_positions WHERE broker_position_id=?",
@@ -1663,18 +1876,24 @@ class CTraderCliDemoBrokerAdapter:
             ORDER BY closing_time ASC, closing_deal_id ASC""",
             (pos_id,),
         ).fetchall()
-        open_u = max(
-            0,
-            int(pos_row["volume_units"]) if current_open_units is None else int(current_open_units),
+        open_dec = max(
+            Decimal("0"),
+            _to_vol_dec(pos_row["volume_units"])
+            if current_open_units is None
+            else _to_vol_dec(current_open_units),
         )
-        priced_u = sum(int(d["volume_units"]) for d in deal_rows)
-        recorded_init_u = int(pos_row["initial_volume_units"] or 0)
-        if recorded_init_u > 0:
-            init_u = max(recorded_init_u, open_u, priced_u)
+        priced_dec = sum((_to_vol_dec(d["volume_units"]) for d in deal_rows), Decimal("0"))
+        recorded_init_dec = _to_vol_dec(pos_row["initial_volume_units"])
+        if recorded_init_dec > Decimal("0"):
+            init_dec = max(recorded_init_dec, open_dec, priced_dec)
         else:
-            init_u = max(open_u + priced_u, int(pos_row["volume_units"] or 0))
-        closed_total_u = max(0, init_u - open_u)
-        unpriced_u = max(0, closed_total_u - priced_u)
+            init_dec = max(open_dec + priced_dec, _to_vol_dec(pos_row["volume_units"]))
+        closed_total_dec = max(Decimal("0"), init_dec - open_dec)
+        unpriced_dec = max(Decimal("0"), closed_total_dec - priced_dec)
+        open_u = _norm_vol_num(open_dec)
+        priced_u = _norm_vol_num(priced_dec)
+        init_u = _norm_vol_num(init_dec)
+        unpriced_u = _norm_vol_num(unpriced_dec)
         deal_count = len(deal_rows)
 
         close_intents = self.db.execute(
@@ -1703,16 +1922,27 @@ class CTraderCliDemoBrokerAdapter:
             if ci_status != "position_closed_unpriced":
                 continue
             ci_deals = [d for d in deal_rows if str(d["client_intent_id"] or "") == ci_cid]
-            ci_vol = sum(int(d["volume_units"]) for d in ci_deals)
-            req_u = (
-                int(ci["requested_units"]) if ci["requested_units"] is not None else closed_total_u
+            ci_vol_dec = sum((_to_vol_dec(d["volume_units"]) for d in ci_deals), Decimal("0"))
+            req_dec = (
+                _to_vol_dec(ci["requested_units"])
+                if ci["requested_units"] is not None
+                else closed_total_dec
             )
-            if ci_vol > 0 and ((req_u > 0 and ci_vol >= req_u) or unpriced_u == 0):
-                ci_vwap = sum(
-                    Decimal(int(d["volume_units"])) * Decimal(str(d["closing_price"]))
-                    for d in ci_deals
-                ) / Decimal(ci_vol)
-                new_ci_status = "filled" if open_u == 0 else "partial"
+            if ci_vol_dec > Decimal("0") and (
+                (req_dec > Decimal("0") and ci_vol_dec >= req_dec) or unpriced_dec == Decimal("0")
+            ):
+                ci_vwap = (
+                    sum(
+                        (
+                            _to_vol_dec(d["volume_units"]) * Decimal(str(d["closing_price"]))
+                            for d in ci_deals
+                        ),
+                        Decimal("0"),
+                    )
+                    / ci_vol_dec
+                )
+                new_ci_status = "filled" if open_dec == Decimal("0") else "partial"
+                ci_vol = _norm_vol_num(ci_vol_dec)
                 self.db.execute(
                     """UPDATE demo_broker_intents
                     SET status=?, filled_units=?, fill_price=?, error_code=NULL, updated_at=?
@@ -1869,11 +2099,14 @@ class CTraderCliDemoBrokerAdapter:
             broker_positions: dict[int, DemoBrokerPosition] = {}
             raw_open_by_id: dict[int, dict[str, Any]] = {}
             for raw_p in snap.get("open_positions", []):
+                parsed_vol = _parse_volume_units_strict(raw_p["volume_units"], allow_zero=False)
+                if parsed_vol is None:
+                    continue
                 bp = DemoBrokerPosition(
                     broker_position_id=int(raw_p["broker_position_id"]),
                     symbol=str(raw_p.get("symbol", "EURUSD")),
                     side=raw_p["side"],
-                    volume_units=int(raw_p["volume_units"]),
+                    volume_units=parsed_vol,
                     entry_price=Decimal(str(raw_p["entry_price"])),
                     stop_loss=(
                         Decimal(str(raw_p["stop_loss"]))
@@ -2024,8 +2257,11 @@ class CTraderCliDemoBrokerAdapter:
             for pid, loc in list(local_by_id.items()):
                 if pid in broker_positions:
                     bp = broker_positions[pid]
-                    loc_open_u = max(0, int(loc["volume_units"] or 0))
-                    if snapshot_predates_latest_order_event and loc_open_u < bp.volume_units:
+                    loc_open_dec = _to_vol_dec(loc["volume_units"])
+                    loc_open_u = _norm_vol_num(loc_open_dec)
+                    if snapshot_predates_latest_order_event and loc_open_dec < _to_vol_dec(
+                        bp.volume_units
+                    ):
                         # A newer `order_event` in the same bridge session already closed/reduced `pid`
                         # after this snapshot was emitted; never reopen or inflate `initial_volume_units`!
                         self._recompute_position_close_accounting_locked(
@@ -2041,12 +2277,13 @@ class CTraderCliDemoBrokerAdapter:
                         current_open_units=bp.volume_units,
                         closed_by_intent=False,
                     )
-                    init_u = acc["initial_volume_units"]
-                    priced_u = acc["priced_closed_units"]
+                    init_dec = _to_vol_dec(acc["initial_volume_units"])
+                    priced_dec = _to_vol_dec(acc["priced_closed_units"])
+                    bp_dec = _to_vol_dec(bp.volume_units)
                     if (
                         str(loc["side"]) != bp.side
-                        or bp.volume_units > init_u
-                        or priced_u > max(0, init_u - bp.volume_units)
+                        or bp_dec > init_dec
+                        or priced_dec > max(Decimal("0"), init_dec - bp_dec)
                     ):
                         drift_reasons.append(
                             f"position_volume_or_side_mismatch:{pid}:local={loc['side']}/{loc['volume_units']}"
@@ -2549,15 +2786,21 @@ class CTraderCliDemoExecutionEngine:
         if eff_market is None and self.market_provider is not None:
             eff_market = self.market_provider(now)
 
-        open_pos = self.adapter.open_positions()
+        open_pos_all = self.adapter.open_positions()
+        open_pos = [
+            p for p in open_pos_all if str(p.get("symbol") or "EURUSD").strip().upper() == "EURUSD"
+        ]
+        other_open_pos = [
+            p for p in open_pos_all if str(p.get("symbol") or "EURUSD").strip().upper() != "EURUSD"
+        ]
         pending_ids = self.adapter.active_pending_intent_ids()
         sides = {str(p["side"]) for p in open_pos}
         has_hedged_conflict = len(sides) > 1
         signed_qty = sum(
             (
-                Decimal(int(p["volume_units"]))
+                _to_vol_dec(p["volume_units"])
                 if str(p["side"]) == "buy"
-                else -Decimal(int(p["volume_units"]))
+                else -_to_vol_dec(p["volume_units"])
                 for p in open_pos
             ),
             Decimal("0"),
@@ -2624,7 +2867,15 @@ class CTraderCliDemoExecutionEngine:
         invalid_base_reason = (
             valuation_reason if not valuation_valid else "missing_or_stale_demo_reconcile_snapshot"
         )
-        if valuation_valid and snap_valid:
+        if other_open_pos and snap_valid and rec.broker_equity_usd is not None:
+            equity = max(Decimal("0.01"), rec.broker_equity_usd)
+            unrealized = (rec.broker_equity_usd - balance_usd).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if not open_pos:
+                valuation_valid = True
+                valuation_reason = "broker_equity_multi_symbol"
+        elif valuation_valid and snap_valid:
             equity = max(Decimal("0.01"), balance_usd + unrealized)
         elif snap_valid and rec.broker_equity_usd is not None and signed_qty == Decimal("0"):
             equity = max(Decimal("0.01"), rec.broker_equity_usd)
@@ -2665,7 +2916,7 @@ class CTraderCliDemoExecutionEngine:
         )
         as_of = eff_market.as_of if eff_market is not None and eff_market.as_of <= now else now
         return PortfolioSnapshot(
-            snapshot_id=self._compute_snapshot_id(open_pos, pending_ids),
+            snapshot_id=self._compute_snapshot_id(open_pos_all, pending_ids),
             as_of=as_of,
             base_currency="USD",
             equity=equity,
@@ -2688,10 +2939,11 @@ class CTraderCliDemoExecutionEngine:
         open_pos = self.adapter.open_positions()
         return sum(
             (
-                Decimal(int(p["volume_units"]))
+                _to_vol_dec(p["volume_units"])
                 if str(p["side"]) == "buy"
-                else -Decimal(int(p["volume_units"]))
+                else -_to_vol_dec(p["volume_units"])
                 for p in open_pos
+                if str(p.get("symbol") or "EURUSD").strip().upper() == "EURUSD"
             ),
             Decimal("0"),
         )
@@ -2704,10 +2956,20 @@ class CTraderCliDemoExecutionEngine:
         want_side = "buy" if eur.weight > Decimal("0") else "sell"
         with self.adapter._lock:
             rows = self.adapter.db.execute(
-                """SELECT intent_type, side FROM demo_broker_intents
+                """SELECT intent_type, side, intent_json FROM demo_broker_intents
                 WHERE status IN ('outbox_pending', 'submitted', 'accepted', 'in_flight')"""
             ).fetchall()
         for r in rows:
+            sym = "EURUSD"
+            if r["intent_json"]:
+                try:
+                    sym = (
+                        str(json.loads(r["intent_json"]).get("symbol") or "EURUSD").strip().upper()
+                    )
+                except Exception:
+                    sym = "EURUSD"
+            if sym != "EURUSD":
+                continue
             if want_close and str(r["intent_type"]) == "close_position":
                 return True
             if (
@@ -2791,7 +3053,11 @@ class CTraderCliDemoExecutionEngine:
 
         eur_pos = next((p for p in decision.target.positions if p.instrument == "EUR/USD"), None)
         weight = eur_pos.weight if eur_pos is not None else Decimal("0")
-        open_pos = self.adapter.open_positions()
+        open_pos = [
+            p
+            for p in self.adapter.open_positions()
+            if str(p.get("symbol") or "EURUSD").strip().upper() == "EURUSD"
+        ]
         curr_signed = sum(
             int(p["volume_units"]) if str(p["side"]) == "buy" else -int(p["volume_units"])
             for p in open_pos
@@ -3025,11 +3291,13 @@ class CTraderCliDemoExecutionEngine:
              `ShadowFill` and NEVER substitute `entry_price`, live `Bid`/`Ask`, `1000` units, or `0` PnL.
         """
         del rec
-        q_eur = (
-            next((q for q in market.quotes if q.instrument == "EUR/USD"), None)
-            if market is not None
-            else None
-        )
+        quotes_by_inst = {q.instrument: q for q in market.quotes} if market is not None else {}
+
+        def _canonical_inst(broker_sym: Any) -> tuple[str, str]:
+            bs = str(broker_sym or "EURUSD").strip().upper()
+            spec = get_instrument_spec(bs)
+            return bs, (spec.canonical_symbol if spec is not None else "EUR/USD")
+
         snap_after = self.snapshot_sync(market=market)
         exit_fills: list[ShadowFill] = []
         target_fills: list[ShadowFill] = []
@@ -3048,7 +3316,7 @@ class CTraderCliDemoExecutionEngine:
                 if itype != "market_order":
                     continue
                 pos_id = int(ev.get("broker_position_id") or 0)
-                filled_u = Decimal(int(ev.get("filled_units") or 0))
+                filled_u = _to_vol_dec(ev.get("filled_units"))
                 if pos_id <= 0 or filled_u <= Decimal("0") or ev.get("fill_price") is None:
                     continue
                 fill_key = f"open_pos:{pos_id}"
@@ -3058,6 +3326,8 @@ class CTraderCliDemoExecutionEngine:
                 if already is not None:
                     continue
 
+                ev_sym, ev_inst = _canonical_inst(ev.get("symbol"))
+                q_sym = quotes_by_inst.get(ev_inst)
                 cid = str(ev.get("client_intent_id") or "")
                 intent_row = (
                     self.adapter.db.execute(
@@ -3080,8 +3350,8 @@ class CTraderCliDemoExecutionEngine:
                 other_open_rows = self.adapter.db.execute(
                     """SELECT side, initial_volume_units, volume_units, opened_at, closed_at
                     FROM demo_broker_positions
-                    WHERE broker_position_id < ?""",
-                    (pos_id,),
+                    WHERE broker_position_id < ? AND symbol=?""",
+                    (pos_id, ev_sym),
                 ).fetchall()
                 prior_q = Decimal("0")
                 for op in other_open_rows:
@@ -3092,22 +3362,21 @@ class CTraderCliDemoExecutionEngine:
                         and op_open_dt <= emitted_dt
                         and (op_close_dt is None or op_close_dt > emitted_dt)
                     ):
-                        u_op = Decimal(
-                            int(op["volume_units"])
-                            if int(op["volume_units"]) > 0
-                            else int(op["initial_volume_units"] or 0)
+                        op_v = _to_vol_dec(op["volume_units"])
+                        u_op = (
+                            op_v if op_v > Decimal("0") else _to_vol_dec(op["initial_volume_units"])
                         )
                         prior_q += u_op if str(op["side"]) == "buy" else -u_op
                 new_q = prior_q + delta_q
 
-                quote_is_causal = q_eur is not None and q_eur.received_at <= emitted_dt
-                q_rx = q_eur.received_at if quote_is_causal and q_eur is not None else emitted_dt
+                quote_is_causal = q_sym is not None and q_sym.received_at <= emitted_dt
+                q_rx = q_sym.received_at if quote_is_causal and q_sym is not None else emitted_dt
                 q_src = (
-                    q_eur.source_at
+                    q_sym.source_at
                     if quote_is_causal
-                    and q_eur is not None
-                    and q_eur.source_at is not None
-                    and q_eur.source_at <= emitted_dt
+                    and q_sym is not None
+                    and q_sym.source_at is not None
+                    and q_sym.source_at <= emitted_dt
                     else None
                 )
                 comm_raw = ev.get("commission_usd")
@@ -3122,7 +3391,7 @@ class CTraderCliDemoExecutionEngine:
                     execution_id=cid or None,
                     decision_id=dec_id,
                     target_id=None,
-                    instrument="EUR/USD",
+                    instrument=ev_inst,
                     kind="target_fill",
                     reason=f"ctrader_cli_demo_fill_pos_{pos_id}",
                     filled_at=emitted_dt,
@@ -3132,8 +3401,8 @@ class CTraderCliDemoExecutionEngine:
                     prior_quantity=prior_q,
                     delta_quantity=delta_q,
                     new_quantity=new_q,
-                    raw_bid=q_eur.bid if quote_is_causal and q_eur is not None else None,
-                    raw_ask=q_eur.ask if quote_is_causal and q_eur is not None else None,
+                    raw_bid=q_sym.bid if quote_is_causal and q_sym is not None else None,
+                    raw_ask=q_sym.ask if quote_is_causal and q_sym is not None else None,
                     fill_price=fill_px,
                     commission_usd=comm_usd,
                     commission_source="broker_metadata_usd_per_million",
@@ -3164,6 +3433,8 @@ class CTraderCliDemoExecutionEngine:
                     is not None
                 ):
                     continue
+                _, ap_inst = _canonical_inst(ap["symbol"])
+                q_ap = quotes_by_inst.get(ap_inst)
                 ap_cid = str(ap["client_intent_id"] or "")
                 ap_intent = (
                     self.adapter.db.execute(
@@ -3178,18 +3449,18 @@ class CTraderCliDemoExecutionEngine:
                     if ap_intent is not None and ap_intent["decision_id"]
                     else None
                 )
-                ap_u = Decimal(int(ap["initial_volume_units"]))
+                ap_u = _to_vol_dec(ap["initial_volume_units"])
                 ap_side = str(ap["side"])
                 ap_delta = ap_u if ap_side == "buy" else -ap_u
                 ap_dt = _parse_iso_utc(ap["opened_at"]) or now
-                ap_q_causal = q_eur is not None and q_eur.received_at <= ap_dt
-                ap_q_rx = q_eur.received_at if ap_q_causal and q_eur is not None else ap_dt
+                ap_q_causal = q_ap is not None and q_ap.received_at <= ap_dt
+                ap_q_rx = q_ap.received_at if ap_q_causal and q_ap is not None else ap_dt
                 ap_q_src = (
-                    q_eur.source_at
+                    q_ap.source_at
                     if ap_q_causal
-                    and q_eur is not None
-                    and q_eur.source_at is not None
-                    and q_eur.source_at <= ap_dt
+                    and q_ap is not None
+                    and q_ap.source_at is not None
+                    and q_ap.source_at <= ap_dt
                     else None
                 )
                 ap_comm = (
@@ -3204,7 +3475,7 @@ class CTraderCliDemoExecutionEngine:
                     execution_id=ap_cid or None,
                     decision_id=ap_dec_id,
                     target_id=None,
-                    instrument="EUR/USD",
+                    instrument=ap_inst,
                     kind="target_fill",
                     reason=f"ctrader_cli_demo_fill_pos_{ap_id}",
                     filled_at=ap_dt,
@@ -3214,8 +3485,8 @@ class CTraderCliDemoExecutionEngine:
                     prior_quantity=Decimal("0"),
                     delta_quantity=ap_delta,
                     new_quantity=ap_delta,
-                    raw_bid=q_eur.bid if ap_q_causal and q_eur is not None else None,
-                    raw_ask=q_eur.ask if ap_q_causal and q_eur is not None else None,
+                    raw_bid=q_ap.bid if ap_q_causal and q_ap is not None else None,
+                    raw_ask=q_ap.ask if ap_q_causal and q_ap is not None else None,
                     fill_price=Decimal(str(ap["entry_price"])),
                     commission_usd=ap_comm,
                     commission_source="broker_metadata_usd_per_million",
@@ -3241,6 +3512,8 @@ class CTraderCliDemoExecutionEngine:
             ).fetchall()
             for p_row in pos_rows_with_deals:
                 pos_id = int(p_row["broker_position_id"])
+                _, p_inst = _canonical_inst(p_row["symbol"])
+                q_pos = quotes_by_inst.get(p_inst)
                 orig_side = str(p_row["side"])
                 deal_rows = self.adapter.db.execute(
                     """SELECT * FROM demo_broker_close_deals
@@ -3248,18 +3521,19 @@ class CTraderCliDemoExecutionEngine:
                     ORDER BY closing_time ASC, closing_deal_id ASC""",
                     (pos_id,),
                 ).fetchall()
-                total_deal_u = sum(int(d["volume_units"]) for d in deal_rows)
+                total_deal_u = sum(
+                    (_to_vol_dec(d["volume_units"]) for d in deal_rows), Decimal("0")
+                )
                 init_u = max(
-                    int(p_row["initial_volume_units"] or 0),
-                    int(p_row["volume_units"] or 0) + total_deal_u,
+                    _to_vol_dec(p_row["initial_volume_units"]),
+                    _to_vol_dec(p_row["volume_units"]) + total_deal_u,
                 )
                 rem_before = init_u
                 for d in deal_rows:
                     deal_id = int(d["closing_deal_id"])
-                    vol_int = int(d["volume_units"])
-                    rem_after = max(0, rem_before - vol_int)
-                    prior_abs = Decimal(rem_before)
-                    vol_dec = Decimal(vol_int)
+                    vol_dec = _to_vol_dec(d["volume_units"])
+                    rem_after = max(Decimal("0"), rem_before - vol_dec)
+                    prior_abs = rem_before
                     prior_q = prior_abs if orig_side == "buy" else -prior_abs
                     delta_q = -vol_dec if orig_side == "buy" else vol_dec
                     new_q = prior_q + delta_q
@@ -3313,14 +3587,14 @@ class CTraderCliDemoExecutionEngine:
                         )
 
                     filled_dt = _parse_iso_utc(d["closing_time"]) or now
-                    d_q_causal = q_eur is not None and q_eur.received_at <= filled_dt
-                    d_q_rx = q_eur.received_at if d_q_causal and q_eur is not None else filled_dt
+                    d_q_causal = q_pos is not None and q_pos.received_at <= filled_dt
+                    d_q_rx = q_pos.received_at if d_q_causal and q_pos is not None else filled_dt
                     d_q_src = (
-                        q_eur.source_at
+                        q_pos.source_at
                         if d_q_causal
-                        and q_eur is not None
-                        and q_eur.source_at is not None
-                        and q_eur.source_at <= filled_dt
+                        and q_pos is not None
+                        and q_pos.source_at is not None
+                        and q_pos.source_at <= filled_dt
                         else None
                     )
                     d_fill_px = Decimal(str(d["closing_price"]))
@@ -3337,7 +3611,7 @@ class CTraderCliDemoExecutionEngine:
                         execution_id=exec_id,
                         decision_id=c_dec_id,
                         target_id=None,
-                        instrument="EUR/USD",
+                        instrument=p_inst,
                         kind=kind_lit,
                         reason=reason_str,
                         filled_at=filled_dt,
@@ -3347,8 +3621,8 @@ class CTraderCliDemoExecutionEngine:
                         prior_quantity=prior_q,
                         delta_quantity=delta_q,
                         new_quantity=new_q,
-                        raw_bid=q_eur.bid if d_q_causal and q_eur is not None else None,
-                        raw_ask=q_eur.ask if d_q_causal and q_eur is not None else None,
+                        raw_bid=q_pos.bid if d_q_causal and q_pos is not None else None,
+                        raw_ask=q_pos.ask if d_q_causal and q_pos is not None else None,
                         fill_price=d_fill_px,
                         commission_usd=d_comm,
                         commission_source="broker_metadata_usd_per_million",
@@ -3402,9 +3676,11 @@ class CTraderCliDemoExecutionEngine:
 
         dispatched: list[str] = []
         for p in open_pos:
+            if str(p.get("symbol") or "EURUSD").strip().upper() != "EURUSD":
+                continue
             pid = int(p["broker_position_id"])
             side = str(p["side"])
-            units = Decimal(int(p["volume_units"]))
+            units = _to_vol_dec(p["volume_units"])
             entry = Decimal(str(p["entry_price"]))
             opened_dt = _parse_iso_utc(p.get("opened_at"))
 
