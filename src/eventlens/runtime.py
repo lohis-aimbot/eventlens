@@ -302,6 +302,14 @@ class SQLiteRuntimeStore:
             }
             if runner_cols and "stop_reason" not in runner_cols:
                 self.db.execute("ALTER TABLE shadow_runner_state ADD COLUMN stop_reason TEXT")
+            # Migrate legacy retryable review rows that lacked the ':failed:' dedup suffix
+            # so `has_review_dedup_key` and `record_review_started` can never deadlock on UNIQUE(dedup_key).
+            self.db.execute(
+                """UPDATE runtime_reviews
+                SET dedup_key = dedup_key || ':failed:' || review_id
+                WHERE state IN ('reasoning_failed', 'expired', 'awaiting_market_quote')
+                  AND dedup_key NOT LIKE '%:failed:%'"""
+            )
             row = self.db.execute("SELECT 1 FROM shadow_runner_state WHERE id=1").fetchone()
             if row is None:
                 self.db.execute(
@@ -884,6 +892,14 @@ class SQLiteRuntimeStore:
     ) -> None:
         now_utc = _utc(now)
         with self._lock, self.db:
+            self.db.execute(
+                """UPDATE runtime_reviews
+                SET dedup_key = dedup_key || ':failed:' || review_id
+                WHERE dedup_key = ?
+                  AND state IN ('reasoning_failed', 'expired', 'awaiting_market_quote')
+                  AND dedup_key NOT LIKE '%:failed:%'""",
+                (dedup_key,),
+            )
             self.db.execute(
                 """INSERT INTO runtime_reviews VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?

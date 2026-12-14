@@ -701,3 +701,64 @@ def test_m3_track_b_xauusd_orb_phase1_locked_phase2_unlocked_and_restart_dedup(
     finally:
         orch_restarted.close()
         qstore.close()
+
+
+def test_runtime_state_store_migrates_legacy_retryable_review_dedup_key(tmp_path: Path) -> None:
+    import sqlite3
+
+    from eventlens.contracts import ReviewContext
+    from eventlens.runtime import SQLiteRuntimeStore
+
+    db_path = tmp_path / "shadow.sqlite"
+    store = SQLiteRuntimeStore(db_path)
+    t0 = datetime(2026, 11, 27, 14, 8, tzinfo=UTC)
+    dkey = "thesis-legacy:r7:review_at:2026-11-13T15:01:24+00:00"
+    ctx = ReviewContext(
+        review_id="rev-legacy-1",
+        trigger_kind="scheduled_review_at",
+        trigger_detail="scheduled review_at reached",
+        triggered_at=t0,
+        thesis_id="thesis-legacy",
+        thesis_revision=7,
+        origin_event_id="ev-1",
+        origin_source="fed",
+        origin_source_timestamp=t0,
+        origin_received_timestamp=t0,
+        origin_event_age_seconds=1.0,
+        condition_evaluations=(),
+    )
+    store.record_review_started(
+        review_id="rev-legacy-1",
+        dedup_key=dkey,
+        review_context=ctx,
+        market_snapshot_id="m-1",
+        market_mid=Decimal("1.0850"),
+        now=t0,
+    )
+    # Simulate legacy DB state where state='awaiting_market_quote' had NO ':failed:' dedup suffix
+    with store._lock, store.db:
+        store.db.execute(
+            "UPDATE runtime_reviews SET state='awaiting_market_quote' WHERE review_id='rev-legacy-1'"
+        )
+    store.close()
+
+    # Re-opening migrates legacy row automatically so re-triggering never throws UNIQUE constraint failed
+    reopened = SQLiteRuntimeStore(db_path)
+    try:
+        assert reopened.has_review_dedup_key(dkey) is False
+        reopened.record_review_started(
+            review_id="rev-retry-2",
+            dedup_key=dkey,
+            review_context=ctx.model_copy(update={"review_id": "rev-retry-2"}),
+            market_snapshot_id="m-2",
+            market_mid=Decimal("1.0860"),
+            now=t0 + timedelta(minutes=5),
+        )
+        assert reopened.has_review_dedup_key(dkey) is True
+    finally:
+        reopened.close()
+
+    con = sqlite3.connect(db_path)
+    keys = [r[0] for r in con.execute("SELECT dedup_key FROM runtime_reviews ORDER BY rowid")]
+    con.close()
+    assert keys == [f"{dkey}:failed:rev-legacy-1", dkey]
