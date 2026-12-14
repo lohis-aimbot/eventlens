@@ -762,3 +762,144 @@ def test_runtime_state_store_migrates_legacy_retryable_review_dedup_key(tmp_path
     keys = [r[0] for r in con.execute("SELECT dedup_key FROM runtime_reviews ORDER BY rowid")]
     con.close()
     assert keys == [f"{dkey}:failed:rev-legacy-1", dkey]
+
+
+def test_storage_retention_pruning_observer_and_quotes(tmp_path: Path) -> None:
+    import gzip
+    import sqlite3
+
+    from eventlens.observer import ObserverStore
+    from eventlens.sources.ctrader_demo import BridgeStop
+
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=UTC)
+
+    # 1. ObserverStore.prune_old_payloads preserves sightings + FKs while stubbing >48h payloads
+    obs_path = tmp_path / "observer.sqlite"
+    obs = ObserverStore(obs_path, clock=lambda: now)
+    try:
+        old_body = gzip.compress(b"X" * 4096)
+        recent_body = gzip.compress(b"Y" * 4096)
+        orphan_body = gzip.compress(b"Z" * 4096)
+        t_20d = (now - timedelta(days=20)).isoformat()
+        t_5d = (now - timedelta(days=5)).isoformat()
+        t_1h = (now - timedelta(hours=1)).isoformat()
+        with obs._lock, obs.db:
+            obs.db.executemany(
+                "INSERT INTO observer_payloads VALUES (?, ?)",
+                [
+                    ("h_old_empty", old_body),
+                    ("h_old_sighted", old_body),
+                    ("h_recent", recent_body),
+                    ("h_orphan", orphan_body),
+                ],
+            )
+            obs.db.executemany(
+                "INSERT INTO observer_polls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        "p_old_empty",
+                        "il",
+                        "main",
+                        "news",
+                        "live_poll",
+                        t_20d,
+                        t_20d,
+                        t_20d,
+                        t_20d,
+                        "h_old_empty",
+                        "{}",
+                        "{}",
+                    ),
+                    (
+                        "p_old_sighted",
+                        "il",
+                        "main",
+                        "news",
+                        "live_poll",
+                        t_5d,
+                        t_5d,
+                        t_5d,
+                        t_5d,
+                        "h_old_sighted",
+                        "{}",
+                        "{}",
+                    ),
+                    (
+                        "p_recent",
+                        "il",
+                        "main",
+                        "news",
+                        "live_poll",
+                        t_1h,
+                        t_1h,
+                        t_1h,
+                        t_1h,
+                        "h_recent",
+                        "{}",
+                        "{}",
+                    ),
+                ],
+            )
+            obs.db.execute(
+                "INSERT INTO observer_sightings VALUES ('p_old_sighted', 'src-1', 1, 'new')"
+            )
+
+        res = obs.prune_old_payloads(
+            payload_retention_hours=48.0, empty_poll_retention_days=14.0, now=now
+        )
+        assert res["deleted_empty_polls"] == 1
+        assert res["deleted_orphan_payloads"] == 2  # h_orphan + h_old_empty
+        assert res["stubbed_payloads"] == 1  # h_old_sighted stubbed to 20B
+    finally:
+        obs.close()
+
+    con = sqlite3.connect(obs_path)
+    con.execute("PRAGMA foreign_keys=ON")
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert con.execute("SELECT COUNT(*) FROM observer_sightings").fetchone()[0] == 1
+    sizes = dict(con.execute("SELECT sha256, length(body_gzip) FROM observer_payloads").fetchall())
+    con.close()
+    assert sizes["h_old_sighted"] == len(gzip.compress(b""))
+    assert sizes["h_recent"] == len(recent_body)
+
+    # 2. QuoteStore.prune_old_observations prunes >30d ticks + stopped empty sessions, keeps recent
+    q_path = tmp_path / "quotes.sqlite"
+    qs = QuoteStore(q_path, clock=lambda: now)
+    try:
+        old_ts = now - timedelta(days=35)
+        _seed_symbol_ticks(
+            qs,
+            symbol="EURUSD",
+            digits=5,
+            pip_size="0.0001",
+            start_ts=old_ts,
+            ticks=[(old_ts + timedelta(seconds=5), Decimal("1.0800"), Decimal("1.0801"))],
+        )
+        old_sid = str(qs.db.execute("SELECT session_id FROM quote_sessions").fetchone()[0])
+        qs.stop(
+            BridgeStop(
+                version=1,
+                kind="stop",
+                session_id=old_sid,
+                stopped_at=old_ts + timedelta(minutes=1),
+                quotes=1,
+            ),
+            received=old_ts + timedelta(minutes=1),
+        )
+        recent_ts = now - timedelta(hours=2)
+        _seed_symbol_ticks(
+            qs,
+            symbol="NAS100",
+            digits=2,
+            pip_size="1.0",
+            start_ts=recent_ts,
+            ticks=[(recent_ts + timedelta(seconds=5), Decimal("26300.0"), Decimal("26301.0"))],
+        )
+
+        qres = qs.prune_old_observations(retention_days=30.0, now=now)
+        assert qres["deleted_observations"] == 1
+        assert qres["deleted_sessions"] == 1
+        assert qs.latest(cutoff=now, symbol="EURUSD") is None
+        assert qs.latest(cutoff=now, symbol="NAS100") is not None
+    finally:
+        qs.close()

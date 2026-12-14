@@ -132,4 +132,11 @@ fi
 GIT_SSH_COMMAND="ssh -i ${SSH_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
   git -C "${REPO_DIR}" push --force git@github.com:lohis-aimbot/eventlens.git HEAD:dashboard-live >/dev/null 2>&1
 
+# Prevent dangling objects from repeated `commit --amend` pushes from bloating `.git` over weeks
+git -C "${REPO_DIR}" reflog expire --expire=now --all >/dev/null 2>&1 || true
+GIT_DIR_MB="$(du -sm "${REPO_DIR}/.git" 2>/dev/null | awk '{print $1}' || echo 0)"
+if [[ "${GIT_DIR_MB}" -ge 32 ]]; then
+  git -C "${REPO_DIR}" gc --prune=now --quiet >/dev/null 2>&1 || true
+fi
+
 echo "${NEW_HASH}" > "${HASH_FILE}"

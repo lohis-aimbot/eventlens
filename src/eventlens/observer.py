@@ -433,7 +433,7 @@ class ObserverStore:
         readonly: bool = False,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self.path, self.clock = path.resolve(), clock
+        self.path, self.clock, self.readonly = path.resolve(), clock, readonly
         self._lock = threading.RLock()
         self._failure_writes = 0
         self._write_seq = 0
@@ -1160,6 +1160,85 @@ class ObserverStore:
                 "recent_polls": [json.loads(row["result"]) for row in recent],
                 "stream_health": evaluate_observer_stream_health(self.db, basis="live_poll"),
             }
+
+    def prune_old_payloads(
+        self,
+        *,
+        payload_retention_hours: float = 48.0,
+        empty_poll_retention_days: float = 14.0,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Reclaim space from aged raw HTTP payloads and empty polls while keeping 100% FK & sighting integrity.
+
+        - Preserves every sighting, revision, stream anchor, enrichment, and failure verbatim.
+        - Preserves real raw gzip payloads referenced by polls within `payload_retention_hours`.
+        - Replaces older still-referenced payloads with a minimal empty gzip stub so foreign keys stay valid.
+        - Deletes unreferenced orphan payloads and empty polls older than `empty_poll_retention_days`.
+        """
+        if self.readonly:
+            raise RuntimeError("Cannot prune readonly ObserverStore")
+        if payload_retention_hours <= 0 or empty_poll_retention_days <= 0:
+            raise ValueError("Retention windows must be positive")
+        now_raw = now if now is not None else self.clock()
+        now_utc = (
+            now_raw.astimezone(UTC) if now_raw.tzinfo is not None else now_raw.replace(tzinfo=UTC)
+        )
+        payload_cutoff = (now_utc - timedelta(hours=payload_retention_hours)).isoformat()
+        poll_cutoff = (now_utc - timedelta(days=empty_poll_retention_days)).isoformat()
+        stub_gz = gzip.compress(b"")
+        stub_len = len(stub_gz)
+
+        with self._lock:
+            has_enr = self._has_enrichments_table()
+            with self.db:
+                if has_enr:
+                    cur_polls = self.db.execute(
+                        """DELETE FROM observer_polls
+                        WHERE received_at < ?
+                          AND poll_id NOT IN (SELECT DISTINCT poll_id FROM observer_sightings)
+                          AND poll_id NOT IN (
+                              SELECT DISTINCT poll_id FROM observer_enrichments WHERE poll_id IS NOT NULL
+                          )""",
+                        (poll_cutoff,),
+                    )
+                else:
+                    cur_polls = self.db.execute(
+                        """DELETE FROM observer_polls
+                        WHERE received_at < ?
+                          AND poll_id NOT IN (SELECT DISTINCT poll_id FROM observer_sightings)""",
+                        (poll_cutoff,),
+                    )
+                deleted_empty_polls = int(cur_polls.rowcount or 0)
+
+                if has_enr:
+                    cur_orphans = self.db.execute(
+                        """DELETE FROM observer_payloads
+                        WHERE sha256 NOT IN (SELECT DISTINCT payload_hash FROM observer_polls)
+                          AND sha256 NOT IN (SELECT DISTINCT payload_hash FROM observer_enrichments)"""
+                    )
+                else:
+                    cur_orphans = self.db.execute(
+                        """DELETE FROM observer_payloads
+                        WHERE sha256 NOT IN (SELECT DISTINCT payload_hash FROM observer_polls)"""
+                    )
+                deleted_orphan_payloads = int(cur_orphans.rowcount or 0)
+
+                cur_stub = self.db.execute(
+                    """UPDATE observer_payloads
+                    SET body_gzip = ?
+                    WHERE length(body_gzip) > ?
+                      AND sha256 NOT IN (
+                          SELECT DISTINCT payload_hash FROM observer_polls WHERE received_at >= ?
+                      )""",
+                    (stub_gz, stub_len, payload_cutoff),
+                )
+                stubbed_payloads = int(cur_stub.rowcount or 0)
+            self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        return {
+            "deleted_empty_polls": deleted_empty_polls,
+            "deleted_orphan_payloads": deleted_orphan_payloads,
+            "stubbed_payloads": stubbed_payloads,
+        }
 
 
 def _parse_iso_utc(raw: str | datetime | None) -> datetime | None:

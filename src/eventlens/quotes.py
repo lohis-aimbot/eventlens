@@ -572,6 +572,40 @@ class QuoteStore:
         with self._lock:
             return self._report_locked()
 
+    def prune_old_observations(
+        self,
+        *,
+        retention_days: float = 30.0,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Delete raw quote ticks older than `retention_days` and empty closed sessions so SQLite reuses pages."""
+        if self.readonly:
+            raise RuntimeError("Cannot prune readonly QuoteStore")
+        if retention_days <= 0:
+            raise ValueError("retention_days must be positive")
+        now_utc = utc(now) if now is not None else utc(self.clock())
+        cutoff_iso = (now_utc - timedelta(days=retention_days)).isoformat()
+        with self._lock:
+            with self.db:
+                cur_obs = self.db.execute(
+                    "DELETE FROM quote_observations WHERE received_at < ?",
+                    (cutoff_iso,),
+                )
+                deleted_observations = int(cur_obs.rowcount or 0)
+                cur_sess = self.db.execute(
+                    """DELETE FROM quote_sessions
+                    WHERE stop IS NOT NULL
+                      AND received_at < ?
+                      AND session_id NOT IN (SELECT DISTINCT session_id FROM quote_observations)""",
+                    (cutoff_iso,),
+                )
+                deleted_sessions = int(cur_sess.rowcount or 0)
+            self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        return {
+            "deleted_observations": deleted_observations,
+            "deleted_sessions": deleted_sessions,
+        }
+
     def _report_locked(self) -> dict[str, Any]:
         sessions = []
         quality: dict[str, dict[str, Any]] = {}
