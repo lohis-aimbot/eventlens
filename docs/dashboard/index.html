@@ -482,10 +482,10 @@
 
       <div class="card hero-card">
         <div class="hero-top">
-          <span id="lblLadder">v3 资金阶梯</span>
+          <span id="lblLadder">EUR/USD 风控档位</span>
           <span class="pill green" id="v3FomcPill">FOMC 白名单</span>
         </div>
-        <div class="hero-val md tnum" id="heroLadderPhase">Phase 1</div>
+        <div class="hero-val md tnum" id="heroLadderPhase">Strategy v5.0</div>
         <div class="progress-track"><div class="progress-fill" id="ladderBarFill" style="width:0%"></div></div>
         <div class="hero-sub tnum" id="heroLadderSub">—</div>
       </div>
@@ -793,13 +793,15 @@
         const v3rt = snap.v3_runtime || {};
         const qMap = snap.quotes_latest || {};
 
-        // Multi-symbol live ticker strip
-        const syms = ["EURUSD", "NAS100", "USDJPY", "XAUUSD"];
+        // Multi-symbol live ticker strip (EUR/USD only when v3 multi-asset is disabled)
+        const v3On = Boolean(v3rt.enabled);
+        const syms = v3On ? ["EURUSD", "NAS100", "USDJPY", "XAUUSD"] : ["EURUSD"];
         const chips = [];
         syms.forEach((s) => {
           const q = qMap[s] || (s === "EURUSD" ? snap.quote : null);
           if (q && q.mid != null) {
-            chips.push(`<span class="ticker-chip"><strong>${esc(q.instrument || s)}</strong>${fmtPrice(q.mid, q.digits != null ? q.digits : (s === "EURUSD" ? 5 : 2))}</span>`);
+            const spTxt = !v3On && q.spread_pips != null ? ` <span style="color:var(--ink-3);font-weight:500;">(${Number(q.spread_pips).toFixed(1)}p)</span>` : "";
+            chips.push(`<span class="ticker-chip"><strong>${esc(q.instrument || s)}</strong>${fmtPrice(q.mid, q.digits != null ? q.digits : (s === "EURUSD" ? 5 : 2))}${spTxt}</span>`);
           }
         });
         el("topTickers").innerHTML = chips.length
@@ -873,18 +875,35 @@
           ? `共 ${closedCnt} 笔闭环 · 净点数 ${fmtPips(kpis.total_pips)} · 手续费 ${fmtUsd(acct.total_fees_usd, false)}`
           : `${closedCnt} closed · Net ${fmtPips(kpis.total_pips)} · Fees ${fmtUsd(acct.total_fees_usd, false)}`;
 
-        // Card 4: v3 Ladder & FOMC
-        const phase = Number(ladder.phase || (eq < 220 ? 1 : eq < 600 ? 2 : 3));
-        const toGold = Math.max(0, 220 - eq);
-        const pct = Math.max(0, Math.min(100, (eq / 220) * 100));
-        el("heroLadderPhase").textContent = `Phase ${phase} · ${Number(v3rt.open_risk_pct || 0).toFixed(1)}% / ${Number(v3rt.max_simultaneous_risk_pct || 12).toFixed(1)}%`;
-        el("ladderBarFill").style.width = `${pct.toFixed(1)}%`;
-        const fomcOn = Boolean(v3rt.enabled || (snap.model_config && snap.model_config.risk_profile && snap.model_config.risk_profile.allow_late_ny_fomc_events));
+        // Card 4: Strategy Risk Profile (pure EUR/USD) or v3 Capital Ladder
+        const rp = (snap.model_config && snap.model_config.risk_profile) || {};
+        const evoVer = (snap.model_config && snap.model_config.evolution_version) || "v5.0";
+        const fomcOn = Boolean(v3On || rp.allow_late_ny_fomc_events);
         el("v3FomcPill").textContent = fomcOn ? (isZh ? "FOMC 白名单生效" : "FOMC Live") : (isZh ? "待部署" : "Pending");
         el("v3FomcPill").className = `pill ${fomcOn ? "green" : "amber"}`;
-        el("heroLadderSub").textContent = toGold > 0
-          ? (isZh ? `距 $220 解锁 XAU/USD 差 $${toGold.toFixed(2)}` : `$${toGold.toFixed(2)} to unlock XAU/USD ($220)`)
-          : (isZh ? "已解锁 Phase 2 黄金 15m-ORB" : "Phase 2 XAU/USD 15m-ORB Unlocked");
+        if (v3On) {
+          el("lblLadder").textContent = t("lblLadder");
+          const phase = Number(ladder.phase || (eq < 220 ? 1 : eq < 600 ? 2 : 3));
+          const toGold = Math.max(0, 220 - eq);
+          const pct = Math.max(0, Math.min(100, (eq / 220) * 100));
+          el("heroLadderPhase").textContent = `Phase ${phase} · ${Number(v3rt.open_risk_pct || 0).toFixed(1)}% / ${Number(v3rt.max_simultaneous_risk_pct || 12).toFixed(1)}%`;
+          el("ladderBarFill").style.width = `${pct.toFixed(1)}%`;
+          el("heroLadderSub").textContent = toGold > 0
+            ? (isZh ? `距 $220 解锁 XAU/USD 差 $${toGold.toFixed(2)}` : `$${toGold.toFixed(2)} to unlock XAU/USD ($220)`)
+            : (isZh ? "已解锁 Phase 2 黄金 15m-ORB" : "Phase 2 XAU/USD 15m-ORB Unlocked");
+        } else {
+          el("lblLadder").textContent = isZh ? "EUR/USD 风控档位" : "EUR/USD Risk Profile";
+          const riskPctTrade = Number(rp.max_risk_per_trade_pct || 2.0).toFixed(1);
+          const slP = Number(rp.stop_loss_pips || 14);
+          const tpP = Number(rp.take_profit_pips || 24);
+          const limUsd = Math.max(1, Number(acct.daily_loss_limit_usd || rp.max_daily_loss_usd || 8));
+          const remUsd = Math.max(0, Math.min(limUsd, Number(acct.daily_loss_remaining_usd ?? limUsd)));
+          el("heroLadderPhase").textContent = `Strategy ${evoVer} · ${riskPctTrade}% / ${isZh ? "笔" : "trade"}`;
+          el("ladderBarFill").style.width = `${((remUsd / limUsd) * 100).toFixed(1)}%`;
+          el("heroLadderSub").textContent = isZh
+            ? `专注单品种 · SL ${slP}p / TP ${tpP}p · 日损限额 $${limUsd.toFixed(0)}`
+            : `Single-asset focus · SL ${slP}p / TP ${tpP}p · Daily cap $${limUsd.toFixed(0)}`;
+        }
       }
 
       /* 2. Render Equity Curve & Interactive Daily Bar Chart */
@@ -1439,13 +1458,16 @@
         ctx.restore();
       }
 
-      /* 4. Render Compact v3 Live Runtime Card */
+      /* 4. Render Compact v3 Live Runtime Card (auto-hidden when pure EUR/USD mode) */
       function renderV3Runtime(snap) {
         const isZh = state.lang === "zh";
         const v3rt = snap.v3_runtime || {
           enabled: false, open_risk_usd: 0, open_risk_pct: 0,
           max_simultaneous_risk_pct: 12.0, active_watchlines: [], open_legs: [],
         };
+        const card = el("v3LiveRuntimeCard");
+        if (card) card.style.display = v3rt.enabled ? "" : "none";
+        if (!v3rt.enabled) return;
         const phase = (snap.capital_ladder && snap.capital_ladder.phase) || 1;
         const riskPct = Number(v3rt.open_risk_pct || 0);
         const maxPct = Number(v3rt.max_simultaneous_risk_pct || 12.0);
