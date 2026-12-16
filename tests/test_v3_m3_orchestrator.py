@@ -903,3 +903,93 @@ def test_storage_retention_pruning_observer_and_quotes(tmp_path: Path) -> None:
         assert qs.latest(cutoff=now, symbol="NAS100") is not None
     finally:
         qs.close()
+
+
+def test_dashboard_snapshot_attaches_per_trade_klines_and_mfe_mae(tmp_path: Path) -> None:
+    from eventlens.trading.execution import SQLiteShadowLedger
+
+    t_open = datetime(2026, 12, 15, 13, 30, tzinfo=UTC)
+    t_close = datetime(2026, 12, 15, 14, 30, tzinfo=UTC)
+    q_path = tmp_path / "quotes.sqlite"
+    qs = QuoteStore(q_path, clock=lambda: t_close + timedelta(minutes=30))
+    ticks: list[tuple[datetime, Decimal, Decimal]] = []
+    # Seed 150 minutes of M1/M5 ticks around the trade with clear MFE (+20p) and MAE (-5p)
+    for m in range(-40, 80, 2):
+        ts = t_open + timedelta(minutes=m)
+        if m == 20:
+            mid = Decimal("1.07280")  # -5p MAE
+        elif m == 40:
+            mid = Decimal("1.07530")  # +20p MFE
+        elif m >= 60:
+            mid = Decimal("1.07504")  # +17.4p exit
+        else:
+            mid = Decimal("1.07330")
+        ticks.append((ts, mid - Decimal("0.00004"), mid + Decimal("0.00004")))
+    _seed_symbol_ticks(
+        qs,
+        symbol="EURUSD",
+        digits=5,
+        pip_size="0.0001",
+        start_ts=t_open - timedelta(minutes=45),
+        ticks=ticks,
+    )
+    qs.close()
+
+    bridge_dir = tmp_path / "bridge"
+    adapter = CTraderCliDemoBrokerAdapter(
+        state_db_path=tmp_path / "cli-demo-broker.sqlite",
+        bridge_dir=bridge_dir,
+        allow_orders=False,
+        clock=lambda: t_close,
+    )
+    with adapter._lock, adapter.db:
+        adapter.db.execute(
+            """INSERT INTO demo_broker_events (bridge_session_id, event_seq, kind, raw_json, received_at)
+            VALUES ('s-1', 1, 'reconcile_snapshot', ?, ?)""",
+            (
+                json.dumps(
+                    {
+                        "kind": "reconcile_snapshot",
+                        "equity_usd": "173.42",
+                        "balance_usd": "173.42",
+                        "is_live": False,
+                    }
+                ),
+                t_close.isoformat(),
+            ),
+        )
+        adapter.db.execute(
+            """INSERT INTO demo_broker_positions (
+                broker_position_id, client_intent_id, symbol, side,
+                initial_volume_units, volume_units, priced_closed_units, unpriced_closed_units,
+                entry_price, stop_loss, take_profit, sl_confirmed, tp_confirmed,
+                label, status, opened_at, closed_at, close_price, realized_net_pnl_usd, commission_usd, swap_usd
+            ) VALUES (
+                275075862, 'cid-1', 'EURUSD', 'buy',
+                2000, 0, 2000, 0,
+                '1.07330', '1.07190', '1.07570', 1, 1,
+                'el:cid-1', 'closed', ?, ?, '1.07504', '3.36', '-0.12', '0.00'
+            )""",
+            (t_open.isoformat(), t_close.isoformat()),
+        )
+    adapter.close()
+
+    shd_path = tmp_path / "shadow.sqlite"
+    shd = SQLiteShadowLedger(shd_path, initial_cash_usd=Decimal("173.42"))
+    shd.close()
+
+    snap = build_dashboard_snapshot(
+        shadow_db=shd_path,
+        quotes_db=q_path,
+        cli_demo_db=tmp_path / "cli-demo-broker.sqlite",
+    )
+    assert len(snap["trades"]) == 1
+    tr = snap["trades"][0]
+    assert tr["instrument"] == "EUR/USD"
+    assert tr["net_pnl_usd"] == 3.36
+    assert tr["mfe_pips"] == 20.0
+    assert tr["mae_pips"] == -5.0
+    assert tr["kline"] is not None
+    assert len(tr["kline"]["m5"]) >= 15
+    assert len(tr["kline"]["m1"]) >= 30
+    assert "EURUSD" in snap["quotes_latest"]

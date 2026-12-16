@@ -7,7 +7,7 @@ import mimetypes
 import os
 import re
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .contracts import AgentContext, AgentDecision, RiskAssessment
+from .contracts import AgentContext, AgentDecision, RiskAssessment, get_instrument_spec
 from .trading.agent import SINGLE_PASS_PROMPT_VERSION, SINGLE_PASS_SYSTEM_PROMPT
 from .trading.risk import EURUSD_PIP, trading_day_window
 
@@ -231,11 +231,18 @@ def _pip_delta(
     side: str,
     entry_price: float | None,
     exit_price: float | None,
+    pip_size: float = 0.0001,
 ) -> float | None:
-    if entry_price is None or exit_price is None or entry_price <= 0 or exit_price <= 0:
+    if (
+        entry_price is None
+        or exit_price is None
+        or entry_price <= 0
+        or exit_price <= 0
+        or pip_size <= 0
+    ):
         return None
     diff = (exit_price - entry_price) if side == "long" else (entry_price - exit_price)
-    return round(diff / float(EURUSD_PIP), 1)
+    return round(diff / pip_size, 1)
 
 
 def sanitize_string(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
@@ -339,36 +346,74 @@ def _extract_headline_and_meta(raw_text: str) -> tuple[str, dict[str, str] | Non
     return headline, review_meta
 
 
+def _load_symbol_latest_quote(
+    quotes_conn: sqlite3.Connection | None,
+    broker_symbol: str,
+) -> dict[str, Any] | None:
+    if quotes_conn is None or not _table_exists(quotes_conn, "quote_observations"):
+        return None
+    spec = get_instrument_spec(broker_symbol)
+    inst = spec.canonical_symbol if spec is not None else broker_symbol
+    digits = spec.digits if spec is not None else 5
+    pip_sz = float(spec.pip_size) if spec is not None else float(EURUSD_PIP)
+    row = None
+    for basis in ("live_poll", "synthetic_fixture"):
+        row = quotes_conn.execute(
+            "SELECT quote, received_at FROM quote_observations "
+            "WHERE symbol=? AND basis=? ORDER BY received_at DESC LIMIT 1",
+            (broker_symbol, basis),
+        ).fetchone()
+        if row is not None:
+            break
+    if row is None and broker_symbol == "EURUSD":
+        row = quotes_conn.execute(
+            "SELECT quote, received_at FROM quote_observations "
+            "WHERE symbol='EUR/USD' ORDER BY received_at DESC LIMIT 1"
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        q = json.loads(row["quote"])
+        bid = _safe_float(q.get("bid"))
+        ask = _safe_float(q.get("ask"))
+        mid = round((bid + ask) / 2.0, digits) if (bid is not None and ask is not None) else None
+        spread = (
+            round((ask - bid) / pip_sz, 2)
+            if (bid is not None and ask is not None and pip_sz > 0)
+            else None
+        )
+        return {
+            "symbol": broker_symbol,
+            "instrument": inst,
+            "digits": digits,
+            "bid": bid,
+            "ask": ask,
+            "mid": mid,
+            "spread_pips": spread,
+            "received_at": q.get("received_at") or row["received_at"],
+        }
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
+def _load_multi_symbol_latest_quotes(
+    quotes_conn: sqlite3.Connection | None,
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for sym in ("EURUSD", "NAS100", "USDJPY", "XAUUSD"):
+        q = _load_symbol_latest_quote(quotes_conn, sym)
+        if q is not None:
+            out[sym] = q
+    return out
+
+
 def _load_latest_quote(
     quotes_conn: sqlite3.Connection | None,
     broker_conn: sqlite3.Connection | None,
 ) -> dict[str, Any]:
-    if quotes_conn is not None and _table_exists(quotes_conn, "quote_observations"):
-        row = quotes_conn.execute(
-            "SELECT quote, received_at FROM quote_observations WHERE symbol IN ('EUR/USD', 'EURUSD') "
-            "ORDER BY received_at DESC LIMIT 1"
-        ).fetchone()
-        if row is not None:
-            try:
-                q = json.loads(row["quote"])
-                bid = _safe_float(q.get("bid"))
-                ask = _safe_float(q.get("ask"))
-                mid = round((bid + ask) / 2.0, 5) if (bid is not None and ask is not None) else None
-                spread = (
-                    round((ask - bid) / float(EURUSD_PIP), 2)
-                    if (bid is not None and ask is not None)
-                    else None
-                )
-                return {
-                    "instrument": "EUR/USD",
-                    "bid": bid,
-                    "ask": ask,
-                    "mid": mid,
-                    "spread_pips": spread,
-                    "received_at": q.get("received_at") or row["received_at"],
-                }
-            except (json.JSONDecodeError, TypeError):
-                pass
+    eur = _load_symbol_latest_quote(quotes_conn, "EURUSD")
+    if eur is not None:
+        return eur
     if broker_conn is not None and _table_exists(broker_conn, "demo_broker_events"):
         row = broker_conn.execute(
             "SELECT raw_json, emitted_at FROM demo_broker_events WHERE kind='reconcile_snapshot' "
@@ -824,6 +869,11 @@ def _collect_demo_trades_and_account(
         for r in broker_conn.execute("SELECT * FROM demo_broker_positions ORDER BY opened_at DESC"):
             p = dict(r)
             pos_id = int(p["broker_position_id"])
+            broker_sym = str(p.get("symbol") or "EURUSD").strip().upper()
+            spec = get_instrument_spec(broker_sym)
+            inst = spec.canonical_symbol if spec is not None else "EUR/USD"
+            pip_sz = float(spec.pip_size) if spec is not None else float(EURUSD_PIP)
+            digits = spec.digits if spec is not None else 5
             side = "long" if str(p["side"]).lower() in ("buy", "long") else "short"
             pos_cid = p.get("client_intent_id")
             intent = intents_by_cid.get(str(pos_cid)) if pos_cid else None
@@ -833,38 +883,49 @@ def _collect_demo_trades_and_account(
             open_comm = _safe_float(p.get("open_commission_usd"), 0.0) or 0.0
 
             if str(p.get("status")) == "open":
-                units = int(p.get("volume_units") or 0)
-                mid_px = _safe_float(latest_quote.get("mid"))
-                unr_pips = _pip_delta(side=side, entry_price=entry_px, exit_price=mid_px)
+                units_f = _safe_float(p.get("volume_units"), 0.0) or 0.0
+                units = int(units_f) if units_f == int(units_f) else round(units_f, 4)
+                mid_px = _safe_float(latest_quote.get("mid")) if broker_sym == "EURUSD" else None
+                unr_pips = _pip_delta(
+                    side=side, entry_price=entry_px, exit_price=mid_px, pip_size=pip_sz
+                )
                 unr_usd = (
-                    round((unr_pips or 0.0) * 0.1 * (units / 1000.0), 2)
-                    if unr_pips is not None
+                    round((unr_pips or 0.0) * 0.1 * (units_f / 1000.0), 2)
+                    if (unr_pips is not None and broker_sym == "EURUSD")
                     else 0.0
                 )
-                open_pos_out = {
-                    "side": side,
-                    "side_zh": "做多" if side == "long" else "做空",
-                    "side_en": "LONG" if side == "long" else "SHORT",
-                    "lots": round(units / 100_000.0, 2),
-                    "units_eur": units,
-                    "entry_price": entry_px,
-                    "stop_loss": _safe_float(p.get("stop_loss")),
-                    "take_profit": _safe_float(p.get("take_profit")),
-                    "opened_at": open_ts,
-                    "decision_id": entry_dec_id,
-                    "unrealized_pips": unr_pips,
-                    "unrealized_pnl_usd": unr_usd,
-                }
+                lot_size = float(spec.lot_size) if spec is not None else 100_000.0
+                lots = round(units_f / lot_size, 2) if lot_size > 0 else round(units_f, 2)
+                if open_pos_out is None:
+                    open_pos_out = {
+                        "symbol": broker_sym,
+                        "instrument": inst,
+                        "side": side,
+                        "side_zh": "做多" if side == "long" else "做空",
+                        "side_en": "LONG" if side == "long" else "SHORT",
+                        "lots": lots,
+                        "units_eur": units,
+                        "entry_price": entry_px,
+                        "stop_loss": _safe_float(p.get("stop_loss")),
+                        "take_profit": _safe_float(p.get("take_profit")),
+                        "opened_at": open_ts,
+                        "decision_id": entry_dec_id,
+                        "unrealized_pips": unr_pips,
+                        "unrealized_pnl_usd": unr_usd,
+                    }
                 trades.append(
                     {
                         "trade_id": f"pos-{pos_id}",
+                        "symbol": broker_sym,
+                        "instrument": inst,
+                        "digits": digits,
                         "trading_day": _trading_day_str(open_ts),
                         "status": "open",
                         "side": side,
                         "side_zh": "做多" if side == "long" else "做空",
                         "side_en": "LONG" if side == "long" else "SHORT",
                         "units_eur": units,
-                        "lots": round(units / 100_000.0, 2),
+                        "lots": lots,
                         "entry_price": entry_px,
                         "exit_price": mid_px,
                         "stop_loss": _safe_float(p.get("stop_loss")),
@@ -902,8 +963,12 @@ def _collect_demo_trades_and_account(
                     )
                     swap = sum(_safe_float(d.get("swap_usd"), 0.0) or 0.0 for d in pos_deals)
                     net = sum(_safe_float(d.get("net_profit_usd"), 0.0) or 0.0 for d in pos_deals)
-                    total_units = sum(int(d.get("volume_units") or 0) for d in pos_deals) or int(
-                        p.get("initial_volume_units") or p.get("volume_units") or 0
+                    total_units_f = sum(
+                        _safe_float(d.get("volume_units"), 0.0) or 0.0 for d in pos_deals
+                    ) or (
+                        _safe_float(p.get("initial_volume_units"))
+                        or _safe_float(p.get("volume_units"), 0.0)
+                        or 0.0
                     )
                 else:
                     close_px = _safe_float(p.get("close_price"))
@@ -912,7 +977,20 @@ def _collect_demo_trades_and_account(
                     comm = abs(_safe_float(p.get("commission_usd"), 0.0) or 0.0)
                     swap = _safe_float(p.get("swap_usd"), 0.0) or 0.0
                     gross = net + comm - swap
-                    total_units = int(p.get("initial_volume_units") or p.get("volume_units") or 0)
+                    total_units_f = (
+                        _safe_float(p.get("initial_volume_units"))
+                        or _safe_float(p.get("volume_units"), 0.0)
+                        or 0.0
+                    )
+                total_units = (
+                    int(total_units_f)
+                    if total_units_f == int(total_units_f)
+                    else round(total_units_f, 4)
+                )
+                lot_size = float(spec.lot_size) if spec is not None else 100_000.0
+                lots = (
+                    round(total_units_f / lot_size, 2) if lot_size > 0 else round(total_units_f, 2)
+                )
                 dt_open = _parse_iso(open_ts)
                 dt_close = _parse_iso(closed_ts)
                 hold_s = (
@@ -920,18 +998,23 @@ def _collect_demo_trades_and_account(
                     if (dt_open is not None and dt_close is not None)
                     else None
                 )
-                pips = _pip_delta(side=side, entry_price=entry_px, exit_price=close_px)
+                pips = _pip_delta(
+                    side=side, entry_price=entry_px, exit_price=close_px, pip_size=pip_sz
+                )
                 exit_zh, exit_en = _translate_exit_reason(close_reason)
                 trades.append(
                     {
                         "trade_id": f"pos-{pos_id}",
+                        "symbol": broker_sym,
+                        "instrument": inst,
+                        "digits": digits,
                         "trading_day": _trading_day_str(closed_ts),
                         "status": "closed",
                         "side": side,
                         "side_zh": "做多" if side == "long" else "做空",
                         "side_en": "LONG" if side == "long" else "SHORT",
                         "units_eur": total_units,
-                        "lots": round(total_units / 100_000.0, 2),
+                        "lots": lots,
                         "entry_price": entry_px,
                         "exit_price": close_px,
                         "stop_loss": _safe_float(p.get("stop_loss")),
@@ -1069,6 +1152,9 @@ def _collect_shadow_trades_and_account(
                 trades.append(
                     {
                         "trade_id": str(r["fill_id"]),
+                        "symbol": "EURUSD",
+                        "instrument": "EUR/USD",
+                        "digits": 5,
                         "trading_day": _trading_day_str(filled_at),
                         "status": "closed",
                         "side": side,
@@ -1297,6 +1383,169 @@ def _build_reports_and_kpis(
     return daily_reports, curve, kpis
 
 
+def _aggregate_compact_ohlc(
+    ticks: list[tuple[int, float]],
+    *,
+    bucket_seconds: int,
+    digits: int,
+    max_bars: int,
+) -> list[list[int | float]]:
+    if not ticks:
+        return []
+    bars: list[list[int | float]] = []
+    cur_bucket: int | None = None
+    o = h = l_px = c = 0.0
+    for ts_s, px in ticks:
+        b = (ts_s // bucket_seconds) * bucket_seconds
+        if cur_bucket is None:
+            cur_bucket = b
+            o = h = l_px = c = px
+        elif b == cur_bucket:
+            if px > h:
+                h = px
+            if px < l_px:
+                l_px = px
+            c = px
+        else:
+            bars.append(
+                [
+                    cur_bucket,
+                    round(o, digits),
+                    round(h, digits),
+                    round(l_px, digits),
+                    round(c, digits),
+                ]
+            )
+            cur_bucket = b
+            o = h = l_px = c = px
+    if cur_bucket is not None:
+        bars.append(
+            [
+                cur_bucket,
+                round(o, digits),
+                round(h, digits),
+                round(l_px, digits),
+                round(c, digits),
+            ]
+        )
+    if len(bars) > max_bars:
+        bars = bars[-max_bars:]
+    return bars
+
+
+def _attach_trade_klines_and_context(
+    *,
+    trades: list[dict[str, Any]],
+    quotes_conn: sqlite3.Connection | None,
+    decisions: list[dict[str, Any]],
+    max_trades_with_klines: int = 40,
+) -> None:
+    """Attach indexed per-trade M5/M1 K-line slices, MFE/MAE, and trigger headline in milliseconds."""
+    dec_by_id = {str(d["decision_id"]): d for d in decisions if d.get("decision_id")}
+    has_quotes = quotes_conn is not None and _table_exists(quotes_conn, "quote_observations")
+    now_utc = datetime.now(UTC)
+
+    for idx, tr in enumerate(trades):
+        dec_id = str(tr.get("decision_id") or "")
+        entry_dec = dec_by_id.get(dec_id) if dec_id else None
+        if entry_dec is not None:
+            tr["trigger_headline"] = entry_dec.get("headline")
+            tr["trigger_at"] = entry_dec.get("timestamp")
+            tr["trigger_source"] = entry_dec.get("source")
+            tr["ai_rationale"] = entry_dec.get("rationale")
+        else:
+            tr.setdefault("trigger_headline", None)
+            tr.setdefault("trigger_at", None)
+            tr.setdefault("trigger_source", None)
+            tr.setdefault("ai_rationale", None)
+
+        broker_sym = str(tr.get("symbol") or "EURUSD").strip().upper()
+        spec = get_instrument_spec(broker_sym)
+        digits = int(tr.get("digits") or (spec.digits if spec is not None else 5))
+        pip_sz = float(spec.pip_size) if spec is not None else float(EURUSD_PIP)
+        tr.setdefault("symbol", broker_sym)
+        tr.setdefault("instrument", spec.canonical_symbol if spec is not None else "EUR/USD")
+        tr.setdefault("digits", digits)
+        tr.setdefault("mfe_pips", None)
+        tr.setdefault("mae_pips", None)
+        tr.setdefault("kline", None)
+
+        if not has_quotes or quotes_conn is None or idx >= max_trades_with_klines:
+            continue
+        dt_open = _parse_iso(tr.get("opened_at"))
+        if dt_open is None:
+            continue
+        dt_close = _parse_iso(tr.get("closed_at")) or now_utc
+        win_start = dt_open - timedelta(minutes=60)
+        win_end = min(dt_close + timedelta(minutes=45), dt_open + timedelta(hours=12))
+        if win_end <= win_start:
+            win_end = dt_open + timedelta(minutes=60)
+        start_iso = win_start.isoformat()
+        end_iso = win_end.isoformat()
+
+        rows: list[Any] = []
+        for basis in ("live_poll", "synthetic_fixture"):
+            rows = quotes_conn.execute(
+                """SELECT received_at, quote FROM quote_observations
+                WHERE symbol=? AND basis=? AND received_at>=? AND received_at<=?
+                ORDER BY received_at ASC""",
+                (broker_sym, basis, start_iso, end_iso),
+            ).fetchall()
+            if rows:
+                break
+        if not rows:
+            continue
+
+        ticks: list[tuple[int, float]] = []
+        hold_prices: list[float] = []
+        open_epoch = int(dt_open.timestamp())
+        close_epoch = int(dt_close.timestamp())
+        for r in rows:
+            dt_r = _parse_iso(r["received_at"])
+            if dt_r is None:
+                continue
+            try:
+                q = json.loads(r["quote"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            bid = _safe_float(q.get("bid"))
+            ask = _safe_float(q.get("ask"))
+            if bid is None or ask is None or bid <= 0 or ask <= 0:
+                continue
+            mid = (bid + ask) * 0.5
+            ep = int(dt_r.timestamp())
+            ticks.append((ep, mid))
+            if open_epoch <= ep <= close_epoch:
+                hold_prices.append(mid)
+
+        if not ticks:
+            continue
+
+        entry_px = _safe_float(tr.get("entry_price"))
+        side = str(tr.get("side") or "long")
+        mfe_pips: float | None = None
+        mae_pips: float | None = None
+        if entry_px is not None and entry_px > 0 and hold_prices and pip_sz > 0:
+            if side == "long":
+                mfe_pips = round((max(hold_prices) - entry_px) / pip_sz, 1)
+                mae_pips = round((min(hold_prices) - entry_px) / pip_sz, 1)
+            else:
+                mfe_pips = round((entry_px - min(hold_prices)) / pip_sz, 1)
+                mae_pips = round((entry_px - max(hold_prices)) / pip_sz, 1)
+
+        m5 = _aggregate_compact_ohlc(ticks, bucket_seconds=300, digits=digits, max_bars=120)
+        m1 = _aggregate_compact_ohlc(ticks, bucket_seconds=60, digits=digits, max_bars=180)
+        tr["mfe_pips"] = mfe_pips
+        tr["mae_pips"] = mae_pips
+        tr["kline"] = {
+            "symbol": broker_sym,
+            "digits": digits,
+            "pip_size": pip_sz,
+            "m5": m5,
+            "m1": m1,
+        }
+
+
 def build_dashboard_snapshot(
     *,
     shadow_db: Path,
@@ -1382,6 +1631,12 @@ def build_dashboard_snapshot(
                 pinned_decision_ids=pinned_decision_ids,
             )
         )
+        _attach_trade_klines_and_context(
+            trades=trades,
+            quotes_conn=quotes_conn,
+            decisions=decisions,
+        )
+        quotes_latest = _load_multi_symbol_latest_quotes(quotes_conn)
 
         runner_info: dict[str, Any] = {
             "status": vm_status,
@@ -1480,6 +1735,7 @@ def build_dashboard_snapshot(
             "evolution": evo_summary,
             "account": account,
             "quote": latest_quote,
+            "quotes_latest": quotes_latest,
             "market_state_card": market_state_card
             or {
                 "market_bias": "neutral",

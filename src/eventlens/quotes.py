@@ -577,21 +577,38 @@ class QuoteStore:
         *,
         retention_days: float = 30.0,
         now: datetime | None = None,
+        batch_size: int = 10_000,
     ) -> dict[str, int]:
-        """Delete raw quote ticks older than `retention_days` and empty closed sessions so SQLite reuses pages."""
+        """Delete raw quote ticks older than `retention_days` in small non-blocking batches."""
+        import time
+
         if self.readonly:
             raise RuntimeError("Cannot prune readonly QuoteStore")
-        if retention_days <= 0:
-            raise ValueError("retention_days must be positive")
+        if retention_days <= 0 or batch_size <= 0:
+            raise ValueError("retention_days and batch_size must be positive")
         now_utc = utc(now) if now is not None else utc(self.clock())
         cutoff_iso = (now_utc - timedelta(days=retention_days)).isoformat()
+        deleted_observations = 0
+        while True:
+            with self._lock:
+                with self.db:
+                    cur_obs = self.db.execute(
+                        """DELETE FROM quote_observations
+                        WHERE rowid IN (
+                            SELECT rowid FROM quote_observations
+                            WHERE received_at < ?
+                            LIMIT ?
+                        )""",
+                        (cutoff_iso, int(batch_size)),
+                    )
+                    batch_deleted = int(cur_obs.rowcount or 0)
+            deleted_observations += batch_deleted
+            if batch_deleted < batch_size:
+                break
+            time.sleep(0.05)
+
         with self._lock:
             with self.db:
-                cur_obs = self.db.execute(
-                    "DELETE FROM quote_observations WHERE received_at < ?",
-                    (cutoff_iso,),
-                )
-                deleted_observations = int(cur_obs.rowcount or 0)
                 cur_sess = self.db.execute(
                     """DELETE FROM quote_sessions
                     WHERE stop IS NOT NULL

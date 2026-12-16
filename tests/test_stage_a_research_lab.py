@@ -396,13 +396,13 @@ def test_dashboard_html_and_colab_notebook_integrity() -> None:
     html = (repo / "docs" / "dashboard" / "index.html").read_text(encoding="utf-8")
     for token in (
         "lightweight-charts",
-        "tabBtnChartLab",
-        "viewChartLab",
-        "chart-lab.json",
-        "eventlens_chart_lab_labels_v1",
-        "clExportLabelsBtn",
+        "dailyTradeReviewSection",
+        "tradeKlineFilter",
+        "tradeKlineWrap",
+        "v3LiveRuntimeCard",
+        "evoArenaCompare",
     ):
-        assert token in html, f"Missing Chart Lab UI token: {token}"
+        assert token in html, f"Missing single-page Dashboard K-Line token: {token}"
 
     nb_path = repo / "notebooks" / "stage_a_quant_reward_lab.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))

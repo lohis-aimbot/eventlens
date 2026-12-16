@@ -453,12 +453,12 @@ def test_v4_swing_agent_runtime_dashboard_export_and_sanitization(tmp_path: Path
                     assert r_html.status == 200
                     html_txt = r_html.read().decode("utf-8")
                     assert "每日量化报表" in html_txt
-                    assert "Live Intelligence" in html_txt
-                    assert "Performance & Ledger" in html_txt
-                    assert 'id="mainTradesSection"' in html_txt
-                    assert "function renderMainTrades" in html_txt
-                    assert "function jumpToDecision" in html_txt
-                    assert 'data-theme="light"' in html_txt
+                    assert "每日交易复盘与专属 K 线图" in html_txt
+                    assert "Daily Trade Review & Interactive K-Line" in html_txt
+                    assert 'id="dailyTradeReviewSection"' in html_txt
+                    assert "function renderDailyTradeReview" in html_txt
+                    assert "function mountTradeKlineChart" in html_txt
+                    assert 'data-theme="dark"' in html_txt
                 break
             except OSError:
                 time.sleep(0.05)

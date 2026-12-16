@@ -21,6 +21,7 @@ REPO_DIR="${EXPORT_DIR}/repo"
 SSH_KEY="${STATE_DIR}/.ssh/dashboard_deploy_ed25519"
 PYTHON_CLI="/opt/eventlens/.venv/bin/eventlens-shadow"
 FORCE_RESEARCH_EXPORT="${FORCE_RESEARCH_EXPORT:-0}"
+EXPORT_CHART_LAB="${EXPORT_CHART_LAB:-0}"
 RESEARCH_REFRESH_SECONDS="${RESEARCH_REFRESH_SECONDS:-3600}"
 
 if [[ ! -f "${SSH_KEY}" ]]; then
@@ -52,13 +53,15 @@ if [[ ! -s "${EXPORT_JSON}" ]]; then
 fi
 
 NEED_RESEARCH_REFRESH="false"
-if [[ "${FORCE_RESEARCH_EXPORT}" == "1" || ! -s "${CHART_LAB_JSON}" ]]; then
-  NEED_RESEARCH_REFRESH="true"
-else
-  CL_MTIME="$(stat -c %Y "${CHART_LAB_JSON}" 2>/dev/null || echo 0)"
-  NOW_CL_EPOCH="$(date +%s)"
-  if (( NOW_CL_EPOCH - CL_MTIME >= RESEARCH_REFRESH_SECONDS )); then
+if [[ "${EXPORT_CHART_LAB}" == "1" || "${FORCE_RESEARCH_EXPORT}" == "1" ]]; then
+  if [[ "${FORCE_RESEARCH_EXPORT}" == "1" || ! -s "${CHART_LAB_JSON}" ]]; then
     NEED_RESEARCH_REFRESH="true"
+  else
+    CL_MTIME="$(stat -c %Y "${CHART_LAB_JSON}" 2>/dev/null || echo 0)"
+    NOW_CL_EPOCH="$(date +%s)"
+    if (( NOW_CL_EPOCH - CL_MTIME >= RESEARCH_REFRESH_SECONDS )); then
+      NEED_RESEARCH_REFRESH="true"
+    fi
   fi
 fi
 
