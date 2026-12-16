@@ -5,10 +5,10 @@
 <p align="center">
   <a href="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml"><img src="https://github.com/lohis-aimbot/eventlens/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI Checks" /></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-4D6BFE?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/Tests-200_Passing-10b981?style=flat-square" alt="200 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-202_Passing-10b981?style=flat-square" alt="202 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Blueprint_v3-M1%E2%80%93M3_Live_on_Demo-6366f1?style=flat-square" alt="Blueprint v3 M1-M3 Live on Demo" />
+  <img src="https://img.shields.io/badge/Live_Demo-EUR%2FUSD_Strategy_v5.0-2563eb?style=flat-square" alt="Live Demo EUR/USD Strategy v5.0" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="Demo-Only Locked" />
 </p>
 
@@ -35,7 +35,10 @@
 
 ## News & Research Log
 
-- **`[2026/12/14]`** **Blueprint v3 Milestones M1–M3 Deployed Live to Belgium Demo VM (`eventlens-demo-01`, `#5298703`)** (`fb2f402` → `18a4e6c`, **`200/200` tests + strict `mypy` across `30` source files**): rebuilt `.NET 6` `EventLensCliBridge.algo` (`0 warnings, 0 errors`) streaming **`EURUSD`, `NAS100`, `USDJPY`, `XAUUSD`** concurrently at `0.1s` quote latency; activated `MultiAssetV3Orchestrator` (`v3-multi-asset.sqlite`, `PortfolioHardRiskEngine` `5%` per-trade / `12%` simultaneous risk cap / `70%` Margin-Clamp / `$220` Gold Capital Ladder, Track A macro routing, Track B `XAU/USD` `09:30–09:45 NY` 15m-ORB, and Qullamaggie `+1R` BE / Split / Pyramid / `M15 EMA` exits); restored `14:00 NY` (`late_ny`) FOMC whitelist; excluded non-FX wraps from anti-turtle rollback; fixed a live legacy `runtime_reviews.dedup_key` deadlock blocking stateful reviews; compacted `observer.sqlite` (`15.8 GB → 379 MB`, disk `97% → 44%`); and synced live `v3_runtime` telemetry to Tab 4 of the Web Dashboard.
+- **`[2026/12/16]`** **Refocused Live Demo on Pure `EUR/USD Strategy v5.0` + Single-Page Per-Trade K-Line Dashboard + Cloud Storage Hygiene** (`0167605` → `6f01a3e`, **`202/202` tests passing**):
+  - **Multi-Asset Post-Mortem & Rollback to Single-Asset `EUR/USD`**: Between Dec 4 and Dec 16 midday, pure **`EUR/USD Strategy v5.0`** delivered a **6-trade winning streak** (lifting equity to `$178.36`). On Dec 16 (`14:53–15:06 UTC`), the very first live Demo execution of the `MultiAssetV3Orchestrator` side-engine exposed 3 production flaws (`USD/JPY` tight `6.8p` ATR stop sized to `0.18` lots lost `-$8.75`, tripping the `$8` daily loss cap; `NAS100` missed broker-fill SL sync and exited in 35s for `-$4.29`; collateral daily-cap liquidation closed `EUR/USD` long for `-$0.64`). Disabled `--enable-v3-multi-asset` and reverted the `.NET 6` bridge to single-symbol **`EURUSD`** (`v3_enabled=false`), focusing 100% on the battle-tested **`EUR/USD Strategy v5.0`** (retaining the `14:00 NY` FOMC whitelist, `2%` risk sizing, and `$8` daily loss cap).
+  - **Single-Page K-Line Dashboard & Automated Storage Hygiene**: Rebuilt `docs/dashboard/index.html` into a streamlined single-page dashboard featuring daily trade grouping, win/loss filters, clickable daily PnL bars, interactive per-trade `M5/M1` candlesticks with entry/exit/SL/TP & `MFE/MAE`, and collapsible evolution/decision drawers; decoupled heavy `export-research` from the 2m dashboard sync; and shipped a daily `04:15 UTC` batched SQLite retention + `git gc` maintenance timer (eliminating `database is locked` warnings and keeping VM disk at `39%`).
+- **`[2026/12/14]`** **Blueprint v3 Milestones M1–M3 Trialed on Belgium Demo VM (`eventlens-demo-01`, `#5298703`)** (`fb2f402` → `18a4e6c`): compiled multi-symbol `.NET 6` `EventLensCliBridge.algo`, activated `14:00 NY` (`late_ny`) FOMC whitelist, excluded non-FX wraps from anti-turtle rollback, fixed a live legacy `runtime_reviews.dedup_key` deadlock blocking stateful reviews, and compacted `observer.sqlite` (`15.8 GB → 379 MB`, disk `97% → 44%`). *(Multi-asset orchestrator subsequently paused on Dec 16 while retaining all core fixes.)*
 - **`[2026/12/08]`** Published **[Multi-Asset Small-Account Architecture Blueprint v3](docs/blueprint-v3-multi-asset.md)** ([中文版](docs/blueprint-v3-multi-asset_CN.md)) & **[2-Year Championship Benchmark](docs/research/2026-12-multi-asset-small-account-benchmark.md)** across **`1,043,423`** real Pepperstone M5 bars (`7` instruments, `2025-01` → `2026-12`): proved `XAUUSD` `NY 09:30–09:45 15m-ORB` (`319` trades / `165/yr`, `+73.9R`, `PF 1.40`) is near-zero correlated (`r = -0.004..-0.034`) with `NAS100` / `USDJPY` / `EURUSD` macro engines; eliminated `BTCUSD` (`-1.6R..-8.0R`), `SpotCrude` (`30.4%` friction, `-5.6R..-16.4R`), and `XAGUSD` (`112.74 USD` min margin); and designed a **3-Phase Capital Ladder** for `160 USD` Demo → `125 USD` Live (`NAS100 + USDJPY + EURUSD` below `220 USD`, unlocking `XAUUSD` at `220 USD`, turning `125 USD` into `262.8 USD` in 2026 cold-start / `955.8 USD` over 2 years at `5%` risk).
 - **`[2026/12/07]`** Completed **`233/233` Date-Redacted Gemini 4 Hydrogen Blind Backtest** (`thinkingLevel="low"`, `0` API errors, `142 SKIP / 46 SHORT / 45 LONG`) on 2-year `EUR/USD`: combining Gemini 4 catalyst filtering + `-35%` Pullback Watchline with Qullamaggie `1.5×ATR` stops & `M15 10 EMA` exits lifted `PF` to **`1.39` (`QM_Split10E`, `WR 60.0%`)–`1.55` (`QM_Full10E`, `+9.75R`)** and cut MaxDD by **`66%`** (`12.74R → 4.37R`) over pure mechanical entries (`+2.73R` / `11.51R DD` on Gemini `SKIP`s); falsified `EUR/USD` `5m-ORB`, small-sample ML, and Anti-Martingale streak doubling; and uncovered a live [`risk.py`](src/eventlens/trading/risk.py#L223-L227) bug where `allowed_entry_sessions=("london", "overlap")` accidentally blocked `100%` of `14:00 NY` (`late_ny`) FOMC decisions (`69%–82%` of total backtest profit).
 - **`[2026/12/05]`** Deployed commit `b6a4e69` fixing four production runtime/evolution/dashboard issues on `eventlens-demo-01`: eliminated the `12h` bridge watchline freeze across quote-file rotations, corrected review lag timestamp attribution, guarded deduplication retries, and prevented false NFP miss rollbacks in `evolution.sqlite` (`188/188` pytest green).
@@ -159,8 +162,8 @@ Full machine-readable benchmark & discrete account curves → **[`docs/research/
 
 | Verification Tier | Current Evidence |
 |---|---|
-| **Offline-Verified** | **`200` automated tests** (`pytest -q`), strict `mypy src` (`30 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 & v3 multi-asset hard risk (`PortfolioHardRiskEngine`, `Margin-Clamp`, `$220` Gold Ladder), Track A/B orchestration, Qullamaggie exits, Auto-Evolution settlement, dual rollback, and `research_lab` exports |
-| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, **4-symbol concurrent `.NET 6` bridge (`EURUSD`, `NAS100`, `USDJPY`, `XAUUSD` @ `0.1s`)**, `v3-multi-asset.sqlite` Phase 1 live execution on Demo `#5298703` (`$168.70`), `demo-reconcile`, continuous `24×5` tick & Tier-1 macro capture (`Nov 11–present`), and live `v3_runtime` Dashboard sync |
+| **Offline-Verified** | **`202` automated tests** (`pytest -q`), strict `mypy src` (`30 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 single-asset hard risk, Blueprint v3 research modules, Auto-Evolution dual rollback, batched online storage pruning, and single-page K-line dashboard exports |
+| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, **single-symbol `EURUSD` `.NET 6` bridge**, pure **`EUR/USD Strategy v5.0`** execution on Demo `#5298703` (`v3_enabled=false`, `14:00 NY` FOMC whitelist active), `demo-reconcile`, continuous `24×5` tick & Tier-1 macro capture (`Nov 11–present`), and single-page per-trade K-line Dashboard sync |
 | **Autonomous Evolution** | Cloud `eventlens-evolution.timer` (`30m` settlement, `-1.0x / -1.25x` T3 miss penalties, `>= 40%` capture veto, `6`-cluster/`48h` Meta-Optimizer Arena, `active_strategy.json` hot-reload, and `2`-loss / `-1.5` score rollback guard) |
 | **Hard-Blocked** | Real-money Live broker endpoints and accounts (`!Account.IsLive` enforced in code & execution bridge) |
 
@@ -182,10 +185,10 @@ Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) a
 
 | Milestone | Scope | Status / Deliverable |
 |---|---|---|
-| **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff), exclude non-FX wraps from anti-turtle rollback, and add `qullamaggie.py` (`1.5×ATR` + `+1R` BE / Split / `M15 EMA`) | **✅ Live on Demo VM** (`fb2f402`, `132888f`) |
-| **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, causal M5/M15/H1 bar/ATR/EMA builders, `Margin-Clamp`, `CapitalLadderPolicy`, and `PortfolioHardRiskEngine` | **✅ Live on Demo VM** (`fb2f402`, 4 symbols @ `0.1s`) |
-| **M3 · Multi-Asset Orchestrator, Track B Gold & Live Dashboard** | Ship `v3_orchestrator.py`, `structural_orb.py` (`XAUUSD`), `macro_router.py` (`NAS100`/`USDJPY`/`EURUSD`), multi-symbol Demo broker orders, legacy review dedup unblock, and live `v3_runtime` Dashboard panel | **✅ Live on Demo VM** (`c5b0796`, `18a4e6c`, `#5298703`) |
-| **M4 · `$125` Live Promotion Gate** | Require **`>= 30` closed Demo trades (or 6 weeks)** with `100%` `ClosingDealId` reconciliation, slippage `<= 1.5x` model, and `PF > 1.15` | **⏳ Active Forward Validation** (Phase 1 `$168.70` Demo) |
+| **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff), exclude non-FX wraps from anti-turtle rollback, and add `qullamaggie.py` (`1.5×ATR` + `+1R` BE / Split / `M15 EMA`) | **✅ Active on Demo VM** (`fb2f402`, `132888f`) |
+| **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, causal M5/M15/H1 bar/ATR/EMA builders, `Margin-Clamp`, `CapitalLadderPolicy`, and `PortfolioHardRiskEngine` | **⏸️ Retained in Repo / Disabled on VM** (pure `EURUSD` bridge) |
+| **M3 · Multi-Asset Orchestrator & Track B Gold** | `v3_orchestrator.py`, `structural_orb.py`, `macro_router.py`, multi-symbol Demo broker orders, and legacy review dedup unblock | **⏸️ Paused Dec 16** (core fixes kept; refocused on pure `EUR/USD v5.0`) |
+| **M4 · Pure `EUR/USD` Forward Validation Gate** | Run pure **`EUR/USD Strategy v5.0`** on Demo `#5298703` to build a clean closed-trade sample with `100%` `ClosingDealId` reconciliation and positive expectancy | **⏳ Active (`EUR/USD Strategy v5.0`)** (`v3_enabled=false`) |
 
 <details>
 <summary><strong>Historical Archive · Completed Blueprint v2 (Stages 0–4, Nov 25 – Dec 5, 2026)</strong></summary>
@@ -205,10 +208,10 @@ Full v2 specification → **[docs/blueprint-v2.md](docs/blueprint-v2.md)**
 
 Monitor live equity, open/closed Demo positions, triggering news catalysts, Chain-of-Thought (`CoT`) feedback drawers, and v3 multi-asset benchmarks directly from the browser:
 
-- **Hosted Live Dashboard, Chart Lab & v3 Lab:** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
+- **Hosted Single-Page Live Dashboard:** **[https://lohis-aimbot.github.io/eventlens/dashboard/](https://lohis-aimbot.github.io/eventlens/dashboard/)**
 - **Stage A Colab Quant & Reward Lab:** **[Open in Google Colab ↗](https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb)** (`notebooks/stage_a_quant_reward_lab.ipynb`)
 - **Project Visual Overview:** **[https://lohis-aimbot.github.io/eventlens/](https://lohis-aimbot.github.io/eventlens/)**
-- **4 Interactive Tabs:** **Tab 1 `Live Intelligence`** (positions, Auto-Evolution Scoreboard & inline 3-tab feedback drawer), **Tab 2 `Performance & Ledger`**, **Tab 3 `Chart Lab`** (`M5/M15/H1`, 3-tier setups, manual `Buy/Sell/Avoid` tags & `±60m` attribution), and **Tab 4 `v3 Lab & Ladder`** (live Demo equity mapped onto the `$35–$220–$600` Capital Ladder, live `v3_runtime` portfolio risk meter `x.x% / 12.0%`, active Track A watchlines & Qullamaggie open legs, live `late_ny` FOMC whitelist badge, 7-asset friction matrix & `$125/$160` stress-test selector)—with **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
+- **Streamlined Single-Page Layout:** Top `EUR/USD` live ticker & 4 KPI cards (equity, open position, win-rate stats, `EUR/USD Strategy v5.0` risk profile & FOMC badge), equity curve + clickable daily PnL bars, **Daily Trade Review with per-trade interactive `M5/M1` K-lines** (All/Winners/Losers filter, entry/exit/SL/TP markers, `MFE/MAE`, and AI Feedback), plus collapsible Auto-Evolution & Key Macro Decisions drawers—with **`中文 / EN`** toggle, Light/Dark themes, and mobile **PWA** install.
 
 ---
 
@@ -224,7 +227,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
-# Run full quality & test gate (CI parity: 200 tests)
+# Run full quality & test gate (CI parity: 202 tests)
 ruff check .
 ruff format --check .
 mypy src
