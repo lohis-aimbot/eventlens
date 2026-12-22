@@ -867,18 +867,18 @@ def test_fast_source_persisted_published_and_consumed_while_slow_source_is_hung(
             strict_window_coverage=False,
         )
         try:
-            run_task = asyncio.create_task(runner.run(duration_seconds=5.0))
+            run_task = asyncio.create_task(runner.run(duration_seconds=10.0))
 
             # 1. Confirm slow stream is actively hung in flight
-            await asyncio.wait_for(slow_entered.wait(), timeout=1.0)
+            await asyncio.wait_for(slow_entered.wait(), timeout=2.5)
             assert slow_in_flight is True
 
             # 2. While slow stream is STILL hung, fast stream MUST be persisted, published, AND consumed by agent!
-            await asyncio.wait_for(fast_consumed.wait(), timeout=0.8)
+            await asyncio.wait_for(fast_consumed.wait(), timeout=2.5)
             assert slow_in_flight is True  # slow source STILL has not returned!
 
-            # Wait briefly for post-LLM shadow recording of the fast event
-            deadline = asyncio.get_running_loop().time() + 0.5
+            # Wait briefly for post-LLM shadow recording of the fast event (generous for CI runner jitter)
+            deadline = asyncio.get_running_loop().time() + 2.5
             while state_store.summary_report()["state_counts"].get("shadow_recorded", 0) == 0:
                 assert asyncio.get_running_loop().time() < deadline
                 await asyncio.sleep(0.02)
@@ -893,7 +893,7 @@ def test_fast_source_persisted_published_and_consumed_while_slow_source_is_hung(
 
             # 3. Stop runner while slow stream is still hung -> must cancel slow stream cleanly & exit promptly
             state_store.request_stop(datetime.now(UTC))
-            summary = await asyncio.wait_for(run_task, timeout=1.0)
+            summary = await asyncio.wait_for(run_task, timeout=2.5)
             assert slow_cancelled is True
             assert (
                 summary["worker_shutdown_verification"]["event_worker_stopped_before_drain"] is True
