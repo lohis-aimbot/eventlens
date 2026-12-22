@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Tests-202_Passing-10b981?style=flat-square" alt="202 Passing Tests" />
   <a href="https://lohis-aimbot.github.io/eventlens/dashboard/"><img src="https://img.shields.io/badge/Web_Dashboard-Live_PWA-2563eb?style=flat-square" alt="Live Web Dashboard" /></a>
   <a href="https://colab.research.google.com/github/lohis-aimbot/eventlens/blob/main/notebooks/stage_a_quant_reward_lab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" /></a>
-  <img src="https://img.shields.io/badge/Live_Demo-EUR%2FUSD_Strategy_v5.0-2563eb?style=flat-square" alt="Live Demo EUR/USD Strategy v5.0" />
+  <img src="https://img.shields.io/badge/Live_Demo-EUR%2FUSD_Strategy_v5.4-2563eb?style=flat-square" alt="Live Demo EUR/USD Strategy v5.4" />
   <img src="https://img.shields.io/badge/Execution-Demo_Only_Locked-0f172a?style=flat-square" alt="Demo-Only Locked" />
 </p>
 
@@ -35,6 +35,9 @@
 
 ## News & Research Log
 
+- **`[2026/12/18–22]`** **Cloud Arena Auto-Promotion `v5.0 → v5.4` + Pure `EUR/USD` Forward Track Record Audit (as of Dec 22)**:
+  - **Live Meta-Optimizer Promotion (`v5.0 → v5.4`)**: On Dec 18 (`22:07 UTC`), the cloud Auto-Evolution arena promoted **`Strategy v5.4`** via hot-reload after improving anti-turtle reward score (`-3.828 → -1.938`, `66.7%` qualified capture rate), refining parameters to `SL 13p / TP 25p / +11p→5.5p trailing / 4.5h max hold / 5.0p 5m chase cap / 36p 4h countertrend cap` under strict `2.0%` risk/trade and `$8` daily loss protection.
+  - **Pure `EUR/USD v5.x` Live Forward Expectancy (`Nov 30 – Dec 18`)**: **`16` closed trades, `10W / 6L` (`62.5%` WR), `+$9.78` net, `PF 1.67`** (or **`15` trades, `10W / 5L`, `66.7%` WR, `+$10.42`, `PF 1.74`** excluding the Dec 16 `-$0.64` collateral daily-cap close caused by `USD/JPY`). Following the Dec 16 single-asset refocus, Dec 17–18 executed `3` trades (including a `+12.7p / +$2.42` trailing-stop win on ECB Lagarde remarks and `2` bounded `14p` stops), while Dec 21–22 remained flat through thin Christmas-week tape (`8` items evaluated, all cleanly ignored; equity `$161.22`; `4,280` raw events processed with `77.9%` noise filtered).
 - **`[2026/12/16]`** **Refocused Live Demo on Pure `EUR/USD Strategy v5.0` + Single-Page Per-Trade K-Line Dashboard + Cloud Storage Hygiene** (`0167605` → `6f01a3e`, **`202/202` tests passing**):
   - **Multi-Asset Post-Mortem & Rollback to Single-Asset `EUR/USD`**: Between Dec 4 and Dec 16 midday, pure **`EUR/USD Strategy v5.0`** delivered a **6-trade winning streak** (lifting equity to `$178.36`). On Dec 16 (`14:53–15:06 UTC`), the very first live Demo execution of the `MultiAssetV3Orchestrator` side-engine exposed 3 production flaws (`USD/JPY` tight `6.8p` ATR stop sized to `0.18` lots lost `-$8.75`, tripping the `$8` daily loss cap; `NAS100` missed broker-fill SL sync and exited in 35s for `-$4.29`; collateral daily-cap liquidation closed `EUR/USD` long for `-$0.64`). Disabled `--enable-v3-multi-asset` and reverted the `.NET 6` bridge to single-symbol **`EURUSD`** (`v3_enabled=false`), focusing 100% on the battle-tested **`EUR/USD Strategy v5.0`** (retaining the `14:00 NY` FOMC whitelist, `2%` risk sizing, and `$8` daily loss cap).
   - **Single-Page K-Line Dashboard & Automated Storage Hygiene**: Rebuilt `docs/dashboard/index.html` into a streamlined single-page dashboard featuring daily trade grouping, win/loss filters, clickable daily PnL bars, interactive per-trade `M5/M1` candlesticks with entry/exit/SL/TP & `MFE/MAE`, and collapsible evolution/decision drawers; decoupled heavy `export-research` from the 2m dashboard sync; and shipped a daily `04:15 UTC` batched SQLite retention + `git gc` maintenance timer (eliminating `database is locked` warnings and keeping VM disk at `39%`).
@@ -110,6 +113,16 @@ flowchart LR
 
 EventLens treats **unfiltered empirical benchmarks and live forward telemetry** as first-class scientific evidence—publishing every verified edge alongside every falsified hypothesis and live production bug.
 
+### Nov 13 – Dec 22, 2026 · Live Cloud Demo Forward Track Record (Pepperstone `#5298703`, `24` Closed Trades)
+
+Account equity moved from **`176.10 USD`** → **`161.22 USD`** across all `24` closed Demo trades (`10W / 14L`, **`-14.88 USD`** net including `$3.72` fees; intake funnel: `4,280` raw macro items → `711` LLM evaluations → `35` proposals → `23` approved / `12` risk-blocked; `19/24` trades embed interactive `M5/M1` K-lines in the single-page dashboard). Broken down transparently by iteration phase:
+
+| Phase | Window | Closed | W / L (`WR`) | Net PnL (USD) | Profit Factor | Engineering Outcome |
+|---|---|---:|---|---:|---:|---|
+| **① Legacy `v3.2–v4.1`** | `11/13–11/24` | `6` | `0W / 6L` (`0.0%`) | **`-11.62`** | `0.00` | Asian/chase/session-wrap failures; halted Nov 24 & retired |
+| **② Multi-Asset Trial (`USD/JPY` + `NAS100`)** | `12/16` | `2` | `0W / 2L` (`0.0%`) | **`-13.04`** | `0.00` | First live orders exposed tight-ATR oversizing & SL sync bugs; disabled same day |
+| **③ Core Pure `EUR/USD Strategy v5.x`** | `11/30–12/18` | **`16`** | **`10W / 6L` (`62.5%`)** | **`+9.78`** | **`1.67`** | Included **6-trade win streak** (`12/04–12/16`); **`10W / 5L` (`66.7%`), `+$10.42`, `PF 1.74`** excl. `12/16` `-$0.64` collateral close; auto-promoted to **`v5.4`** on `12/18` |
+
 ### Dec 2026 · 2-Year `EUR/USD` Gemini 4 Blind Benchmark (`233/233`, Date-Redacted)
 
 Across `233` exact-timestamp Fed/FOMC & US Macro releases (`2025-01` → `2026-12`, real Pepperstone `0.70p` round-trip cost, strict single-position non-overlapping execution), `gemini-4-hydrogen` (`thinkingLevel="low"`, `0` API errors, `142 SKIP / 46 SHORT / 45 LONG`) acted as a verified **noise filter & drawdown compressor**—but only after replacing fixed pip targets with dynamic `1.5×ATR` + Qullamaggie exits:
@@ -163,7 +176,7 @@ Full machine-readable benchmark & discrete account curves → **[`docs/research/
 | Verification Tier | Current Evidence |
 |---|---|
 | **Offline-Verified** | **`202` automated tests** (`pytest -q`), strict `mypy src` (`30 source files`), `ruff check .`, and `ruff format --check .` covering Gemini 4 failover, Strategy v5 single-asset hard risk, Blueprint v3 research modules, Auto-Evolution dual rollback, batched online storage pruning, and single-page K-line dashboard exports |
-| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, **single-symbol `EURUSD` `.NET 6` bridge**, pure **`EUR/USD Strategy v5.0`** execution on Demo `#5298703` (`v3_enabled=false`, `14:00 NY` FOMC whitelist active), `demo-reconcile`, continuous `24×5` tick & Tier-1 macro capture (`Nov 11–present`), and single-page per-trade K-line Dashboard sync |
+| **Live-Observed** | Ubuntu 24.04 GCP `gemini-4-hydrogen` live connectivity, **single-symbol `EURUSD` `.NET 6` bridge**, pure **`EUR/USD Strategy v5.4`** execution on Demo `#5298703` (`v3_enabled=false`, `14:00 NY` FOMC whitelist active, `10W/6L` & `PF 1.67` over `Nov 30 – Dec 18`), `demo-reconcile`, continuous `24×5` tick & Tier-1 macro capture (`Nov 11–present`), and single-page per-trade K-line Dashboard sync |
 | **Autonomous Evolution** | Cloud `eventlens-evolution.timer` (`30m` settlement, `-1.0x / -1.25x` T3 miss penalties, `>= 40%` capture veto, `6`-cluster/`48h` Meta-Optimizer Arena, `active_strategy.json` hot-reload, and `2`-loss / `-1.5` score rollback guard) |
 | **Hard-Blocked** | Real-money Live broker endpoints and accounts (`!Account.IsLive` enforced in code & execution bridge) |
 
@@ -188,7 +201,7 @@ Grounded in **`1,043,423`** real Pepperstone M5 bars (`2025-01` → `2026-12`) a
 | **M1 · Live `EUR/USD` Bugfix & Exit Upgrade** | Allow `late_ny` (`14:00 NY` FOMC, retain `14:55` cutoff), exclude non-FX wraps from anti-turtle rollback, and add `qullamaggie.py` (`1.5×ATR` + `+1R` BE / Split / `M15 EMA`) | **✅ Active on Demo VM** (`fb2f402`, `132888f`) |
 | **M2 · Multi-Symbol Bridge & Ladder Core** | Multi-symbol `.NET 6` `EventLensCliBridge`, `InstrumentSpec`, causal M5/M15/H1 bar/ATR/EMA builders, `Margin-Clamp`, `CapitalLadderPolicy`, and `PortfolioHardRiskEngine` | **⏸️ Retained in Repo / Disabled on VM** (pure `EURUSD` bridge) |
 | **M3 · Multi-Asset Orchestrator & Track B Gold** | `v3_orchestrator.py`, `structural_orb.py`, `macro_router.py`, multi-symbol Demo broker orders, and legacy review dedup unblock | **⏸️ Paused Dec 16** (core fixes kept; refocused on pure `EUR/USD v5.0`) |
-| **M4 · Pure `EUR/USD` Forward Validation Gate** | Run pure **`EUR/USD Strategy v5.0`** on Demo `#5298703` to build a clean closed-trade sample with `100%` `ClosingDealId` reconciliation and positive expectancy | **⏳ Active (`EUR/USD Strategy v5.0`)** (`v3_enabled=false`) |
+| **M4 · Pure `EUR/USD` Forward Validation Gate** | Run pure **`EUR/USD Strategy v5.4`** on Demo `#5298703` to build a clean closed-trade sample with `100%` `ClosingDealId` reconciliation and positive expectancy | **⏳ Active (`EUR/USD Strategy v5.4`)** (`10W/6L`, `PF 1.67`, `v3_enabled=false`) |
 
 <details>
 <summary><strong>Historical Archive · Completed Blueprint v2 (Stages 0–4, Nov 25 – Dec 5, 2026)</strong></summary>
