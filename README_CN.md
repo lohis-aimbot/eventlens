@@ -41,7 +41,7 @@
 - **`[2026/12/16]`** **回归专注单品种 `EUR/USD Strategy v5.0` + 精简单页 K 线看板 + 云端存储自动化治理**（`0167605` → `6f01a3e`，**`202/202` 测试通过**）：
   - **多品种实盘首秀法医复盘与果断停用**：`EUR/USD Strategy v5.0` 自 12 月 4 日至 12 月 16 日中午连续斩获 **6 连胜**（净值推升至 `$178.36`）；但 12 月 16 日 `14:53–15:06 UTC` 美国 PMI 后，多品种外挂 `MultiAssetV3Orchestrator` 上线以来首次触发下单即暴露 3 项实盘缺陷（`USD/JPY` 6.8p 窄 ATR 止损反推出 `0.18` 手单笔亏 `-$8.75` 直接击穿 `$8` 日熔断、`NAS100` 未同步券商成交后真实止损 35 秒误平亏 `-$4.29`、连带强平 `EUR/USD` 多单 `-$0.64`）。经法医复盘后已决定**停止云端多品种实跑**，关闭 `--enable-v3-multi-asset` 并将 `.NET 6` 桥接切回单品种 `EURUSD`（`v3_enabled=false`），全面聚焦经多轮实盘打磨的 **`EUR/USD Strategy v5.0`**（保留 `14:00 NY` FOMC 白名单、2% 单笔硬风控与每日 `$8` 熔断）。
   - **单页复盘看板与专属 K 线图**：重构 `docs/dashboard/index.html` 为精简单页看板，支持按日分组查看成交、盈亏筛选、点击柱状图聚焦单日交易、每笔成交交互式 `M5/M1` K 线图（含入场/出场/止损/止盈标注与 `MFE/MAE`）以及折叠式自动进化与重点决策抽屉；解耦耗时 `export-research` 解决看板同步超时，并新增 `04:15 UTC` 云端 SQLite 滚动清理与 `git gc` 定时任务（分批 `10k` 行清理，消除 `database is locked`，云端磁盘稳定在 `39%`）。
-- **`[2026/12/14]`** **多品种架构蓝图 v3（M1–M3）上线比利时云端 Demo 主机测试（`eventlens-demo-01`，账户 `#5298703`）**（`fb2f402` → `18a4e6c`）：完成 `.NET 6` 多品种桥接编译、`MultiAssetV3Orchestrator` 上线、云端生效 `14:00 NY` (`late_ny`) FOMC 白名单、排除非外汇综述误触发进化回滚、根治线上遗留 `runtime_reviews.dedup_key` 死循环阻塞，并安全压缩 `observer.sqlite`（`15.8 GB → 379 MB`，根分区 `97% → 44%`）。（多品种调度模块已于 `12/16` 首单复盘后在云端关闭，保留上述所有主干热修复。）
+- **`[2026/12/14]`** **多品种架构蓝图 v3（M1–M3）上线比利时云端 Demo 主机测试（`eventlens-demo-01`）**（`fb2f402` → `18a4e6c`）：完成 `.NET 6` 多品种桥接编译、`MultiAssetV3Orchestrator` 上线、云端生效 `14:00 NY` (`late_ny`) FOMC 白名单、排除非外汇综述误触发进化回滚、根治线上遗留 `runtime_reviews.dedup_key` 死循环阻塞，并安全压缩 `observer.sqlite`（`15.8 GB → 379 MB`，根分区 `97% → 44%`）。（多品种调度模块已于 `12/16` 首单复盘后在云端关闭，保留上述所有主干热修复。）
 - **`[2026/12/08]`** 发布 **[多品种小资金演进与工程蓝图 v3](docs/blueprint-v3-multi-asset_CN.md)**（[English](docs/blueprint-v3-multi-asset.md)）与 **[2 年 7 品种基准评测报告](docs/research/2026-12-multi-asset-small-account-benchmark.md)**：基于 7 品种 2 年真实 Pepperstone M5 数据（`2025-01` → `2026-12`，共 **`1,043,423`** 根），证实 `XAUUSD` `09:30–09:45 NY 15m-ORB`（`319` 笔/`165` 笔每年，`+73.9R`，`PF 1.40`）与 `NAS100` / `USDJPY` / `EURUSD` 宏观引擎日收益近零相关（`r = -0.004..-0.034`）；证伪淘汰 `BTCUSD`（`-1.6R..-8.0R`）、`SpotCrude`（`30.4%` 点差摩擦，`-5.6R..-16.4R`）与 `XAGUSD`（最小保证金 `112.74 USD` 占 69% 资金）；并针对 **`160 USD` Demo → `125 USD` 实盘** 锁定 **三阶段自动资金阶梯**（`220 USD` 以下锁定黄金、先跑细颗粒度宏观三件套，突破 `220 USD` 自动解锁黄金，2026 高波冷启动实现 `125 USD → 262.8 USD`、2 年跑至 `955.8 USD`）。
 - **`[2026/12/07]`** 完成 `EUR/USD` 2 年 **`233/233` 条去时间泄露 `gemini-4-hydrogen` 盲测**（`thinkingLevel="low"`，`0` 报错，`142 SKIP / 46 SHORT / 45 LONG`）：Gemini 4 语义过滤 + `-35%` 回踩入场配合 Qullamaggie `1.5×ATR` 动态止损与 `M15 10 EMA` 出场将 `PF` 推升至 **`1.39`（`QM_Split10E`，胜率 `60.0%`）–`1.55`（`QM_Full10E`，`+9.75R`）**，最大回撤较纯机械入场骤降 **`66%`**（`12.74R → 4.37R`）；证伪 `EUR/USD` `5m-ORB`、小样本机器学习筛选与连胜加倍反马丁；同时定位到云端 [`risk.py`](src/eventlens/trading/risk.py#L223-L227) 将 `allowed_entry_sessions` 写死为 `("london", "overlap")`，意外拦截了 `100%` 的 `14:00 NY` (`late_ny`) FOMC 决议（占回测总利润的 `69%–82%`）。
 - **`[2026/12/05]`** 发布线上热修复 `b6a4e69` 并部署至 `eventlens-demo-01`：根治 `12h` 报价文件轮转导致的观察线冻结、修正复盘延迟时间戳归因、保护去重重试逻辑并清理 `evolution.sqlite` 误判 NFP 踏空回滚（`188/188` 测试通过）。
@@ -113,7 +113,7 @@ flowchart LR
 
 EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏损、证伪假说与工程故障）**如实纳入工程证据体系，所有进化均由实盘证据驱动。
 
-### 2026-11-13 至 12-22 · 比利时云端 Demo 前向实盘战绩（Pepperstone `#5298703`，`24` 笔闭环）
+### 2026-11-13 至 12-22 · 比利时云端 Demo 前向实盘战绩（Pepperstone Demo，`24` 笔闭环）
 
 账户起始净值 **`176.10 USD`** → 当前 **`161.22 USD`**（全周期 `24` 笔，`10 胜 14 负`，含手续费 `$3.72` 累计净盈亏 **`-14.88 USD`**；吞吐漏斗：`4,280` 条原始事件 → `711` 次大模型评估 → `35` 次提议 → `23` 次放行 / `12` 次硬风控拦截；单页看板已内嵌 `19/24` 笔交互式 `M5/M1` K 线）。按迭代阶段拆解如下：
 
@@ -175,7 +175,7 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 | 可信等级 | 当前已覆盖范围 |
 |---|---|
 | **离线验证（Offline-Verified）** | **`202` 项自动化测试**（`pytest -q`）、严格 `mypy src`（`30 个源码文件`）、`ruff check .` 与 `ruff format --check .`，全面覆盖 Gemini 4 容灾、Strategy v5 单品种硬风控、蓝图 v3 研究模块、自动进化双回滚、在线存储滚动清理及单页 K 线看板导出管线 |
-| **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、**专注单品种 `EURUSD` `.NET 6` 桥接**、`Strategy v5.4` 纯欧元实跑（Demo `#5298703`，`v3_enabled=false`，已激活 `14:00 NY` FOMC 白名单，`11/30–12/18` 跑出 `10W/6L` / `PF 1.67`）、`demo-reconcile`、`24×5` 连续报价与新闻沉淀及单页 K 线实时看板推送 |
+| **真实观测（Live-Observed）** | Ubuntu 24.04 GCP 云端 `gemini-4-hydrogen` 实网调用、**专注单品种 `EURUSD` `.NET 6` 桥接**、`Strategy v5.4` 纯欧元实跑（Pepperstone Demo，`v3_enabled=false`，已激活 `14:00 NY` FOMC 白名单，`11/30–12/18` 跑出 `10W/6L` / `PF 1.67`）、`demo-reconcile`、`24×5` 连续报价与新闻沉淀及单页 K 线实时看板推送 |
 | **持续自动进化** | 云端 `eventlens-evolution.timer`（每 `30m` 结算、`-1.0x / -1.25x` T3 踏空倒扣、`>= 40%` 捕获一票否决、`6` 簇/`48h` Meta-Optimizer 打擂、无感热更新及 `2` 连亏 / `-1.5` 分自动回滚） |
 | **物理阻断（Hard-Blocked）** | 一切真实资金账户（Live）与实盘券商接口（代码与桥接器双层 `!Account.IsLive` 拦截） |
 
@@ -200,7 +200,7 @@ EventLens 坚持将**真实基准回测与云端前向结果（包括策略亏�
 | **M1 · `EUR/USD` 痛点热修复与底盘升级** | 放通 `late_ny`（`14:00 NY` FOMC，保留 `14:55` 闭市拦截）、排除非外汇综述误回滚并实现 `qullamaggie.py`（`1.5×ATR` + `+1R` 保本/分批/`M15 EMA`） | **✅ 持续运行中**（`fb2f402`, `132888f`） |
 | **M2 · 多品种 `.NET 6` 桥接与资金阶梯核心** | 改造 C# 多品种流、`InstrumentSpec`、因果 M5/M15/H1 指标构建、`Margin-Clamp` 缩仓、`CapitalLadderPolicy` 与 `PortfolioHardRiskEngine` | **⏸️ 代码保留 / 云端已停用**（切回纯 `EURUSD` 桥接） |
 | **M3 · 多品种调度内核与轨道 B 黄金** | `v3_orchestrator.py`、`structural_orb.py`、`macro_router.py`、多品种 Demo 下单与 `runtime_reviews.dedup_key` 死循环热修 | **⏸️ 已于 12/16 停用**（保留主干 bugfix，回归单品种 `EUR/USD v5.0`） |
-| **M4 · 单品种 `EUR/USD` 前向实测与实盘准入门槛** | 专注纯 `EUR/USD Strategy v5.4` 在 Demo 账户（`#5298703`）持续积累正期望闭环成交、稳定复利与 100% `ClosingDealId` 对账 | **⏳ 纯 `EUR/USD v5.4` 运行中**（`10W/6L`, `PF 1.67`, `v3_enabled=false`） |
+| **M4 · 单品种 `EUR/USD` 前向实测与实盘准入门槛** | 专注纯 `EUR/USD Strategy v5.4` 在 Pepperstone Demo 账户持续积累正期望闭环成交、稳定复利与 100% `ClosingDealId` 对账 | **⏳ 纯 `EUR/USD v5.4` 运行中**（`10W/6L`, `PF 1.67`, `v3_enabled=false`） |
 
 <details>
 <summary><strong>历史档案 · 已完成的蓝图 v2 阶段（第 0–4 关，2026-11-25 至 12-05）</strong></summary>
