@@ -102,6 +102,10 @@ _EXIT_REASON_EN: dict[str, str] = {
     "protective_daily_loss_limit": "Daily Loss Guard",
     "protective_max_position_loss": "Max Position USD Stop",
     "ai_close": "AI Active Close",
+    "agent_close_target": "AI Active Close",
+    "qullamaggie_initial_stop_hit": "Dynamic ATR Stop",
+    "qullamaggie_trailing_ema_exit": "EMA Trailing Exit",
+    "qullamaggie_breakeven_stop_hit": "Break-Even Stop",
     "broker_closed": "Broker Closed",
     "broker_deal": "Broker Closed",
     "open": "OPEN",
@@ -118,6 +122,10 @@ _EXIT_REASON_ZH: dict[str, str] = {
     "protective_daily_loss_limit": "日内亏损熔断平仓",
     "protective_max_position_loss": "单笔最大美元亏损止损",
     "ai_close": "AI 主动信号平仓",
+    "agent_close_target": "AI 主动信号平仓",
+    "qullamaggie_initial_stop_hit": "动态 ATR 止损触发",
+    "qullamaggie_trailing_ema_exit": "均线移动止盈",
+    "qullamaggie_breakeven_stop_hit": "保本止损触发",
     "broker_closed": "经纪商触发平仓（止盈/止损）",
     "broker_deal": "经纪商触发平仓",
     "open": "持仓中",
@@ -171,8 +179,10 @@ def _translate_exit_reason(code: str | None) -> tuple[str, str]:
         return "持仓超时保护", "Max Hold Horizon"
     if "daily_close" in code:
         return "纽约收盘保护平仓", "NY Close Cutoff"
-    if "ai" in code or "decision" in code:
-        return "AI 主动平仓", "AI Active Close"
+    if "qullamaggie" in code and "stop" in code:
+        return "动态 ATR 止损触发", "Dynamic ATR Stop"
+    if "ai" in code or "agent" in code or "decision" in code:
+        return "AI 主动信号平仓", "AI Active Close"
     return code, code
 
 
@@ -325,6 +335,8 @@ def _extract_headline_and_meta(raw_text: str) -> tuple[str, dict[str, str] | Non
                 }
             else:
                 review_meta = {"trigger_kind": "periodic_review", "trigger_rule": "Stateful Review"}
+            continue
+        if ln.startswith("--- [Item") or ln.startswith("[Simultaneous Release Bundle"):
             continue
         stripped = _LEADING_BRACKET_TAGS_RE.sub("", ln).strip()
         if not stripped:
@@ -1367,6 +1379,7 @@ def _build_reports_and_kpis(
         "avg_win_usd": round(gross_wins / len(wins_all), 2) if wins_all else None,
         "avg_loss_usd": round(gross_losses / len(losses_all), 2) if losses_all else None,
         "avg_pips": round(sum(pips_list) / len(pips_list), 1) if pips_list else None,
+        "total_pips": round(sum(pips_list), 1) if pips_list else 0.0,
         "avg_holding_seconds": int(sum(holds) / len(holds)) if holds else None,
         "best_day": (
             {"trading_day": best_day["trading_day"], "net_pnl_usd": best_day["net_pnl_usd"]}

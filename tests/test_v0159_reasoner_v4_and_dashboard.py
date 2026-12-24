@@ -1568,11 +1568,27 @@ def test_dashboard_detects_gemini_model_without_env_and_uses_concise_feedback_ui
 
     snap = build_dashboard_snapshot(shadow_db=shd_path, memory_db=mem_path)
     assert snap["model_config"]["model"] == "gemini-4-hydrogen"
+    assert "total_pips" in snap["kpis"]
+
+    from eventlens.dashboard import _extract_headline_and_meta, _translate_exit_reason
+
+    assert _translate_exit_reason("qullamaggie_initial_stop_hit")[1] == "Dynamic ATR Stop"
+    assert _translate_exit_reason("agent_close_target")[1] == "AI Active Close"
+    bundled_hl, _ = _extract_headline_and_meta(
+        "[Simultaneous Release Bundle: 2 items]\n"
+        "--- [Item 1/2 | investinglive:news:investinglive:foo:12345678:r1] ---\n"
+        "[INVESTINGLIVE] [Categories: News] US UMich final December consumer sentiment 56.4 vs 55.7"
+    )
+    assert bundled_hl.startswith("US UMich final December consumer sentiment")
 
     html = Path("docs/dashboard/index.html").read_text(encoding="utf-8")
     assert "大模型反馈" in html
     assert "AI Feedback" in html
+    assert "Demo only · live trading blocked" in html
+    assert "Intraday tick slices retained for 30 days" in html
     assert "deepseek-reasoner" not in html
     assert "DeepSeek" not in html
     assert "思考链" not in html
     assert "+42p" not in html
+    assert "!IsLive" not in html
+    assert "!Account.IsLive" not in html

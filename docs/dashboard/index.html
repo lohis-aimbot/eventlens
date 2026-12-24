@@ -182,7 +182,7 @@
       background: linear-gradient(180deg, color-mix(in srgb, var(--brand-soft) 50%, var(--surface)) 0%, var(--surface) 100%);
     }
     .hero-top {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
       font-size: 12px; color: var(--ink-3); font-weight: 600;
     }
     .hero-val {
@@ -352,8 +352,14 @@
     }
     .feedback-box-title {
       font-size: 11.5px; font-weight: 700; color: var(--ink-1);
-      margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
     }
+    .orig-note {
+      margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border);
+      font-size: 11.5px; color: var(--ink-3);
+    }
+    .orig-note summary { cursor: pointer; user-select: none; font-weight: 600; }
+    .orig-note div { margin-top: 4px; color: var(--ink-2); }
 
     /* Compact v3 Runtime + Links */
     .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -630,26 +636,30 @@
 
       const I18N = {
         zh: {
+          pageTitle: "EventLens · 交易复盘与实时看板",
           lblEquity: "账户净值",
           lblPos: "实时持仓",
           lblStats: "绩效统计",
           lblLadder: "v3 资金阶梯",
+          demoBadge: "仅模拟盘 · 已阻断实盘",
+          liveBadge: "实盘",
           flat: "空仓",
           open: "持仓中",
           eqChartTitle: "账户净值曲线",
           dailyBarTitle: "每日量化报表 · 净盈亏（点击柱子筛当天）",
           tradeSectionTitle: "每日交易复盘与专属 K 线图",
-          tradeSectionSub: "点击任意一笔交易，展开该单的 M5 / M1 交互式 K 线、入场/出场点位、MFE/MAE 与大模型反馈",
+          tradeSectionSub: "点击任意一笔交易，展开该单的 M5 / M1 交互式 K 线（UTC）、入场/出场点位、MFE/MAE 与大模型反馈",
           all: "全部",
           winOnly: "仅看盈利",
           lossOnly: "仅看亏损",
           allDays: "全部日期",
           noTrades: "当前筛选条件下暂无成交记录。",
           viewKline: "查看 K 线与详情 ▾",
-          hideKline: "收起 K 线 ▴",
+          viewDetailsOnly: "查看详情 ▾",
+          hideKline: "收起详情 ▴",
           aiFeedback: "大模型反馈",
           triggerNews: "触发宏观新闻",
-          noKlineData: "该历史交易超出近 30 天逐笔 K 线保留窗口，暂无 K 线切片（价格与大模型反馈仍完整保留）。",
+          noKlineData: "盘中逐笔 K 线切片保留近 30 天；该笔历史成交的入出场价格、MFE/MAE 与大模型决策记录均完整归档。",
           v3LiveTitle: "v3 多品种实时敞口与观察线",
           v3WatchTitle: "活跃 Track A 观察线（-35% 回踩 / 5m ORB）",
           v3LegsTitle: "活跃多品种 Qullamaggie 持仓腿",
@@ -672,36 +682,40 @@
           size: "仓位手数",
         },
         en: {
+          pageTitle: "EventLens · Intraday Trade Review & Live Dashboard",
           lblEquity: "Account Equity",
           lblPos: "Open Position",
           lblStats: "Performance",
           lblLadder: "v3 Capital Ladder",
+          demoBadge: "Demo only · live trading blocked",
+          liveBadge: "LIVE",
           flat: "Flat",
           open: "OPEN",
           eqChartTitle: "Equity Curve",
           dailyBarTitle: "Daily Net PnL (Click Bar to Filter Day)",
           tradeSectionTitle: "Daily Trade Review & Interactive K-Line",
-          tradeSectionSub: "Click any trade to inspect its M5 / M1 candlestick chart, entry/exit markers, MFE/MAE, and AI Feedback",
+          tradeSectionSub: "Click any trade to inspect its M5 / M1 candlestick chart (UTC), entry/exit markers, MFE/MAE, and AI Feedback",
           all: "All",
           winOnly: "Winners",
           lossOnly: "Losers",
           allDays: "All Days",
           noTrades: "No trades match the current filter.",
           viewKline: "K-Line & Details ▾",
-          hideKline: "Hide K-Line ▴",
+          viewDetailsOnly: "View Details ▾",
+          hideKline: "Hide Details ▴",
           aiFeedback: "AI Feedback",
           triggerNews: "Triggering Catalyst",
-          noKlineData: "This older trade falls outside the rolling 30-day tick K-line window (execution metrics and AI Feedback are preserved).",
+          noKlineData: "Intraday tick slices retained for 30 days. Execution prices, MFE/MAE, and AI decision records remain archived.",
           v3LiveTitle: "v3 Multi-Asset Live Exposure & Watchlines",
           v3WatchTitle: "Active Track A Watchlines (-35% Pullback / 5m ORB)",
           v3LegsTitle: "Open Multi-Asset Qullamaggie Legs",
           evoSummaryTitle: "Auto-Evolution",
-          evoExpandHint: "Expand Arena PK & Version Comparison ▾",
-          evoArenaTitle: "Arena PK & Version Comparison (擂台 PK 与版本演进对比)",
+          evoExpandHint: "Expand Arena Evaluation & Version History ▾",
+          evoArenaTitle: "Arena Evaluation & Version History",
           decDrawerTitle: "Key Macro Events & AI Feedback",
           decExpandHint: "Collapsed by default · Expand ▾",
           decKeyOnly: "Actionable & Key Only",
-          decShowAll: "All Events (incl. Ignore)",
+          decShowAll: "All Events (incl. Ignored)",
           running: "Cloud Live",
           stopped: "Stopped",
           entry: "Entry",
@@ -716,6 +730,8 @@
       };
 
       const t = (k) => (I18N[state.lang] && I18N[state.lang][k]) || I18N.zh[k] || k;
+      const hasCjk = (s) => /[\u4e00-\u9fff]/.test(String(s || ""));
+      const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
       const esc = (s) =>
         String(s == null ? "" : s)
           .replace(/&/g, "&amp;")
@@ -751,11 +767,327 @@
         if (!iso) return "—";
         const d = new Date(iso);
         if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
-        const mm = String(d.getMonth() + 1).padStart(2, "0");
-        const dd = String(d.getDate()).padStart(2, "0");
-        const hh = String(d.getHours()).padStart(2, "0");
-        const mi = String(d.getMinutes()).padStart(2, "0");
+        const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(d.getUTCDate()).padStart(2, "0");
+        const hh = String(d.getUTCHours()).padStart(2, "0");
+        const mi = String(d.getUTCMinutes()).padStart(2, "0");
         return `${mm}-${dd} ${hh}:${mi}`;
+      }
+      function fmtUtcFull(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso).slice(0, 19);
+        const yyyy = d.getUTCFullYear();
+        const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(d.getUTCDate()).padStart(2, "0");
+        const hh = String(d.getUTCHours()).padStart(2, "0");
+        const mi = String(d.getUTCMinutes()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd} ${hh}:${mi} UTC`;
+      }
+
+      const ACRONYMS = new Set(["us", "uk", "eu", "ecb", "fed", "fomc", "cpi", "ppi", "pce", "gdp", "pmi", "ism", "nfp", "adp", "umich", "ny", "nyt", "bofa", "fx", "eur", "usd", "jpy", "xau", "nas100", "q1", "q2", "q3", "q4"]);
+      function humanizeSlug(slug) {
+        let s = String(slug || "").trim();
+        s = s.replace(/^[a-z0-9_]+:(?:news|calendar):[a-z0-9_]+:/i, "");
+        s = s.replace(/:[0-9a-f]{8,}:r\d+$/i, "").replace(/:r\d+$/i, "");
+        s = s.replace(/^(?:news|s|press-pr-date-\d{4}-html|stries)-/i, "");
+        s = s.replace(/^[-_]+/, "");
+        if (!s) return "";
+        const words = s.split(/[-_]+/).filter(Boolean);
+        return words.map((w) => {
+          const lw = w.toLowerCase();
+          if (ACRONYMS.has(lw)) return lw.toUpperCase();
+          if (/^\d+$/.test(w)) return w;
+          return w.charAt(0).toUpperCase() + w.slice(1);
+        }).join(" ");
+      }
+
+      function formatModelName(raw) {
+        const s = String(raw || "").trim();
+        if (!s || s === "None") return "Gemini 4 Hydrogen";
+        const base = s.split("@")[0].replace(/\s*\([^)]*\)\s*$/, "").trim();
+        if (/^gemini-4-hydrogen/i.test(base)) return "Gemini 4 Hydrogen";
+        if (/^gemini-/i.test(base)) {
+          return base.split(/[-_]+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+        }
+        if (s.includes("@")) {
+          const pretty = base.split(/[-_]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+          return `${pretty || "Legacy Model"} (Legacy)`;
+        }
+        return base;
+      }
+
+      function formatSourceName(src, isZh) {
+        const s = String(src || "").toLowerCase();
+        if (s.includes("investinglive")) return "investingLive";
+        if (s.includes("ecb")) return isZh ? "欧央行 (ECB)" : "ECB";
+        if (s.includes("fed")) return isZh ? "美联储 (Fed)" : "Fed";
+        if (s.includes("bea")) return isZh ? "美国经济分析局 (BEA)" : "US BEA";
+        if (s.includes("calendar") || s.includes("forexfactory")) return isZh ? "宏观日历" : "Macro Calendar";
+        return src || (isZh ? "宏观快讯" : "Macro Wire");
+      }
+
+      function formatExitReason(tr, isZh) {
+        const code = String(tr.exit_reason_code || "").toLowerCase();
+        const pnl = Number(tr.net_pnl_usd || 0);
+        if (tr.status === "open" || code === "open") return isZh ? "持仓中" : "Open";
+        if (code === "qullamaggie_initial_stop_hit" || (code.includes("qullamaggie") && code.includes("stop"))) {
+          return isZh ? "动态 ATR 止损触发" : "Dynamic ATR Stop";
+        }
+        if (code === "agent_close_target" || code === "ai_close" || code.includes("agent_close")) {
+          return isZh ? "AI 主动信号平仓" : "AI Active Close";
+        }
+        if (code.includes("trailing")) return isZh ? "移动止盈锁利" : "Trailing Stop";
+        if (code.includes("take_profit")) return isZh ? "止盈触发" : "Take Profit";
+        if (code.includes("daily_loss")) return isZh ? "日内亏损熔断平仓" : "Daily Loss Guard";
+        if (code.includes("daily_close")) return isZh ? "纽约收盘保护平仓" : "NY Close Cutoff";
+        if (code.includes("holding") || code.includes("horizon")) return isZh ? "持仓超时保护" : "Max Hold Horizon";
+        if (code.includes("stop_loss") || code.includes("max_position_loss")) return isZh ? "硬止损保护" : "Hard Stop-Loss";
+        if (code === "broker_closed" || code === "broker_deal") {
+          if (pnl > 0) return isZh ? "止盈触发（经纪商）" : "Broker Take Profit";
+          if (pnl < 0) return isZh ? "止损触发（经纪商）" : "Broker Stop-Loss";
+          return isZh ? "经纪商触发平仓" : "Broker Closed";
+        }
+        const fallback = isZh ? tr.exit_reason_zh : tr.exit_reason_en;
+        if (fallback && !/^[a-z0-9_]+$/.test(String(fallback))) return String(fallback);
+        return code ? code.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : (isZh ? "经纪商平仓" : "Broker Closed");
+      }
+
+      function cleanHeadline(rawHeadline, dec, tr, isZh) {
+        const hl = String(rawHeadline || (dec && dec.headline) || "").trim();
+        const rawText = String((dec && dec.raw_text) || "");
+        const evId = String((dec && dec.event_id) || "");
+
+        // 1. Multi-asset trial trades with no linked EUR/USD LLM decision
+        if (!hl && !rawText && tr) {
+          const inst = String(tr.instrument || "");
+          if (inst && inst !== "EUR/USD") {
+            return isZh
+              ? `多品种 Track A 宏观路由执行（${inst} · 12/16 已停用）`
+              : `Multi-Asset Track A Macro Router (${inst} · retired Dec 16)`;
+          }
+          return isZh ? "自主成交记录" : "Automated Execution Record";
+        }
+
+        // 2. Bundled release header: "--- [Item 1/2 | provider:news:...] ---"
+        if (/^---\s*\[Item\s+\d+\/\d+/i.test(hl) || /^\[Simultaneous Release Bundle/i.test(hl)) {
+          if (rawText) {
+            const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            for (const ln of lines) {
+              if (/^(\[Simultaneous Release Bundle|---\s*\[Item|Source URL:|Published:|Categories:)/i.test(ln)) continue;
+              const cleaned = ln.replace(/^(?:\[[^\[\]]+\]\s*)+/, "").trim();
+              if (cleaned.length >= 12) return cleaned.slice(0, 150);
+            }
+          }
+          const m = hl.match(/\|\s*([^\]]+?)\s*\]/);
+          const slugTitle = m ? humanizeSlug(m[1]) : "";
+          if (slugTitle) return slugTitle;
+        }
+
+        // 3. Raw event_id slug used as headline (e.g. "investinglive:news:..." / "us_bea:news:..." / "ecb:news:...")
+        if (/^[a-z0-9_]+:(?:news|calendar):/i.test(hl)) {
+          const slugTitle = humanizeSlug(hl);
+          if (slugTitle) return slugTitle;
+        }
+
+        // 4. Revision fragment starting with "Unrounded at ..." -> pick key metric line from rawText
+        if (/^Unrounded at/i.test(hl) && rawText) {
+          const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          const metricLine = lines.find((l) => /retail sales|control group|cpi|ppi|pce|payrolls|pmi|gdp/i.test(l));
+          if (metricLine) return `US ${metricLine.replace(/^[-•]\s*/, "")}`.slice(0, 150);
+        }
+
+        // 5. Internal stateful review with fragmented bullet headline ("- Prior was ...", "- The energy shock ...")
+        if (/^[-•]\s+/.test(hl) && rawText.includes("[INTERNAL STATEFUL REVIEW]")) {
+          const origM = rawText.match(/origin_event_id=([^\s;]+)/i);
+          const ruleM = rawText.match(/(EUR\/USD\s*(?:mid|bid|ask)?\s*(?:>=|<=|>|<)\s*\d+(?:\.\d+)?)/i);
+          const topic = origM ? humanizeSlug(origM[1]) : "";
+          if (topic) {
+            const niceTopic = topic.replace(/^Rates By 25 Bps In December Monetary Policy Meeting/i, "ECB December Monetary Policy Decision (25 bps)")
+              .replace(/Non Farm Payrolls K Vs 90k/i, "Non-Farm Payrolls vs 90K");
+            const suffix = ruleM ? ` · ${isZh ? "回踩触发" : "Watch Triggered"} (${ruleM[1].replace(/\s+mid\s+/i, " ")})` : "";
+            return `${niceTopic}${suffix}`.slice(0, 150);
+          }
+        }
+
+        // 6. Revision FAQ fragment ("Reader questions — - Why is Germany's inflation data important?")
+        if (/^Reader questions/i.test(hl)) {
+          if (/Germany.*inflation/i.test(hl) || /germany/i.test(evId)) {
+            return isZh ? "德国通胀（CPI）公布与后续更新" : "Germany Inflation (CPI) Release Update";
+          }
+        }
+
+        return hl.replace(/^[-•]\s+/, "").trim() || (isZh ? "宏观事件记录" : "Macro Event Record");
+      }
+
+      function formatHypothesisEn(hyp) {
+        const h = String(hyp || "").toLowerCase();
+        if (h === "fundamental_breakout") return "Macro breakout";
+        if (h === "trend_following") return "Trend continuation";
+        if (h === "mean_reversion") return "Mean reversion";
+        if (h === "event_fade") return "Event fade";
+        return "Macro event";
+      }
+
+      function formatMarketBias(bias, isZh) {
+        const b = String(bias || "").toLowerCase();
+        if (b === "bullish_eur") return isZh ? "偏多欧元" : "Bullish EUR";
+        if (b === "bearish_eur") return isZh ? "偏空欧元" : "Bearish EUR";
+        return isZh ? "中性观望" : "Neutral";
+      }
+
+      function formatTradeFeedbackHtml(tr, dec, isZh, cleanedTitle) {
+        const raw = String(tr.ai_rationale || (dec && dec.rationale) || "").trim();
+        if (!raw) {
+          const inst = String(tr.instrument || "");
+          if (inst && inst !== "EUR/USD") {
+            return isZh
+              ? "由原多品种 Track A 宏观路由器自动触发执行（该实验模块已于 12 月 16 日复盘后停用，当前系统专注纯 EUR/USD）。"
+              : "Executed by the experimental Multi-Asset Track A macro router (disabled on Dec 16 after post-mortem; system now focuses exclusively on EUR/USD).";
+          }
+          return isZh ? "无额外大模型文字记录。" : "No additional AI rationale recorded.";
+        }
+        if (isZh || !hasCjk(raw)) {
+          return esc(raw);
+        }
+
+        // Synthesize clean, strictly data-grounded English summary in EN mode (zero visible Chinese)
+        const dirWord = tr.side === "long" ? "Long" : "Short";
+        const inst = tr.instrument || "EUR/USD";
+        const parts = [];
+        parts.push(`${formatHypothesisEn(dec && dec.strategy_hypothesis)} ${dirWord} on ${inst} following "${cleanedTitle}".`);
+        const traj = dec && dec.trajectory;
+        if (traj) {
+          const tBits = [];
+          if (traj.c5m != null) tBits.push(`5m ${fmtPips(traj.c5m)}`);
+          if (traj.c15m != null) tBits.push(`15m ${fmtPips(traj.c15m)}`);
+          if (traj.spread_pips != null) tBits.push(`spread ${Number(traj.spread_pips).toFixed(1)}p`);
+          if (tBits.length) parts.push(`Pre-entry tape: ${tBits.join(", ")}.`);
+        }
+        const riskReasons = dec && dec.risk && Array.isArray(dec.risk.reasons_en) ? dec.risk.reasons_en : [];
+        if (riskReasons.length) parts.push(`Risk gate: ${riskReasons.join("; ")}.`);
+        const exitLbl = formatExitReason(tr, false);
+        const outBits = [];
+        if (tr.pips != null) outBits.push(fmtPips(tr.pips));
+        if (tr.mfe_pips != null && tr.mae_pips != null) outBits.push(`MFE ${fmtPips(tr.mfe_pips)} / MAE ${fmtPips(tr.mae_pips)}`);
+        if (tr.holding_seconds != null) outBits.push(`held ${fmtDur(tr.holding_seconds)}`);
+        parts.push(`Closed via ${exitLbl}${outBits.length ? ` (${outBits.join(", ")})` : ""}.`);
+
+        return `${esc(parts.join(" "))}<details class="orig-note"><summary>View original model log (ZH)</summary><div>${esc(raw)}</div></details>`;
+      }
+
+      function formatDecisionBadge(d, isZh) {
+        const act = String(d.portfolio_action || "");
+        const st = String(d.state || "");
+        if (st === "risk_rejected") return { text: isZh ? "硬风控拦截" : "Blocked by Risk", cls: "red" };
+        if (st === "bundled") return { text: isZh ? "合并入事件包" : "Merged into Bundle", cls: "" };
+        if (st === "recovery_expired") return { text: isZh ? "重启过期跳过" : "Expired on Restart", cls: "amber" };
+        if (act === "SET_TARGET") return { text: isZh ? "开仓执行" : "Trade Entry", cls: "green" };
+        if (act === "CLOSE") return { text: isZh ? "主动平仓" : "Active Close", cls: "amber" };
+        if (act === "HOLD") {
+          const hasWatch = Boolean(d.market_state_card && d.market_state_card.watch_condition);
+          return { text: isZh ? (hasWatch ? "挂观察线" : "观望 / 持仓") : (hasWatch ? "Watchline Set" : "Hold / Monitor"), cls: "blue" };
+        }
+        if (act === "IGNORE_EVENT") return { text: isZh ? "忽略噪音" : "Ignored (Noise)", cls: "" };
+        return { text: isZh ? "事件记录" : "Event Log", cls: "" };
+      }
+
+      function formatDecisionBodyHtml(d, isZh) {
+        const raw = String(d.rationale || d.state_reason || "").trim();
+        const st = String(d.state || "");
+        const reason = String(d.state_reason || "");
+
+        if (st === "bundled" || reason.startsWith("bundled_into:") || raw.startsWith("bundled_into:")) {
+          return esc(isZh
+            ? "同一秒到达的多条关联快讯已合并为统一事件包，交由大模型一次性综合评估。"
+            : "Grouped into a same-second multi-headline release bundle for unified evaluation.");
+        }
+        if (st === "recovery_expired" || reason === "recovery_event_stale" || raw === "recovery_event_stale") {
+          return esc(isZh
+            ? "服务重启恢复期间该快讯已超出实效窗口，为防滞后追单自动跳过。"
+            : "Skipped during restart recovery because the event exceeded the live freshness window.");
+        }
+        if (isZh || !hasCjk(raw)) {
+          return esc(raw || (isZh ? "—" : "No additional note."));
+        }
+
+        // Structured English summary for Chinese LLM decision logs in EN mode
+        const act = String(d.portfolio_action || "");
+        const dir = String(d.target_direction || "flat");
+        const mc = d.market_state_card || {};
+        const traj = d.trajectory;
+        const parts = [];
+        if (act === "SET_TARGET") {
+          parts.push(`Proposed ${dir.toUpperCase()} EUR/USD (${formatHypothesisEn(d.strategy_hypothesis).toLowerCase()}).`);
+        } else if (act === "CLOSE") {
+          parts.push("Triggered active close due to shifting macro catalyst.");
+        } else if (act === "HOLD") {
+          parts.push(mc.watch_condition
+            ? `Held flat and set pullback watchline (${mc.watch_condition}); bias: ${formatMarketBias(mc.market_bias, false)}.`
+            : `Maintained current stance (${formatMarketBias(mc.market_bias, false)}).`);
+        } else if (act === "IGNORE_EVENT") {
+          parts.push("Filtered as non-actionable macro noise / routine market wrap; no order placed.");
+        }
+        if (traj && (traj.c5m != null || traj.c15m != null)) {
+          const tb = [];
+          if (traj.c5m != null) tb.push(`5m ${fmtPips(traj.c5m)}`);
+          if (traj.c15m != null) tb.push(`15m ${fmtPips(traj.c15m)}`);
+          if (tb.length) parts.push(`Tape: ${tb.join(", ")}.`);
+        }
+        const riskReasons = d.risk && Array.isArray(d.risk.reasons_en) ? d.risk.reasons_en : [];
+        if (riskReasons.length) parts.push(`Risk gate: ${riskReasons.join("; ")}.`);
+
+        return `${esc(parts.join(" ") || "Evaluated macro release.")}<details class="orig-note"><summary>View original model log (ZH)</summary><div>${esc(raw)}</div></details>`;
+      }
+
+      function formatEvoOutcome(outcome, isZh) {
+        const o = String(outcome || "").toLowerCase();
+        if (o === "promoted") return { text: isZh ? "晋升上线" : "Promoted", cls: "green" };
+        if (o === "rolled_back") return { text: isZh ? "自动回滚" : "Auto-Rollback", cls: "amber" };
+        if (o === "no_upgrade") return { text: isZh ? "保留现版" : "Retained", cls: "blue" };
+        return { text: outcome || "—", cls: "" };
+      }
+
+      function formatEvoDetail(r, isZh) {
+        const detail = String(r.detail || "").trim();
+        const o = String(r.outcome || "").toLowerCase();
+        const before = r.active_version_before || "v5.0";
+        const after = r.active_version_after || before;
+        const capPct = r.capture_rate != null ? `${(Number(r.capture_rate) * 100).toFixed(0)}%` : null;
+
+        if (o === "rolled_back") {
+          const m = detail.match(/anti_turtle_reward=(-?[\d.]+)<=(-?[\d.]+)/i);
+          if (m) {
+            return isZh
+              ? `从 ${before} 自动回滚至 ${after}：反踏空综合评分（${m[1]}）触及 ${m[2]} 安全保护红线。`
+              : `Reverted ${before} → ${after}: missed-opportunity reward (${m[1]}) breached the ${m[2]} safety threshold.`;
+          }
+          return isZh
+            ? `从 ${before} 自动回滚至稳态版 ${after}（触发风控保护）。`
+            : `Automatically reverted ${before} → ${after} under safety rollback guard.`;
+        }
+        if (o === "promoted") {
+          const scoreM = detail.match(/\((-?[\d.]+)\s*->\s*(-?[\d.]+)\)/);
+          const slTpM = detail.match(/SL\s*(\d+)[^0-9]*TP\s*(\d+)/i);
+          if (isZh) {
+            const cleanZh = detail.replace(/^Promoted\s+v[\d.]+\s*\([^)]+\):\s*/i, "");
+            return `晋升 ${after}${scoreM ? `（评分 ${scoreM[1]} → ${scoreM[2]}）` : ""}：${cleanZh || "打擂综合评分胜出"}`;
+          }
+          const scoreTxt = scoreM ? ` (${scoreM[1]} → ${scoreM[2]})` : "";
+          const paramTxt = slTpM ? `; updated SL ${slTpM[1]}p / TP ${slTpM[2]}p and momentum filters` : "";
+          const capTxt = capPct ? ` with ${capPct} opportunity capture` : "";
+          return `Promoted ${after} after arena score improved${scoreTxt}${capTxt}${paramTxt}.`;
+        }
+        if (o === "no_upgrade") {
+          const incM = detail.match(/Incumbent\s+(v[\d.]+)\s*\((-?[\d.]+)\)/i);
+          const candMatches = detail.match(/cand-\d+:/gi) || [];
+          const nCand = candMatches.length || 1;
+          if (isZh) {
+            return `保留现版 ${incM ? incM[1] : before}${incM ? `（评分 ${incM[2]}）` : ""}；${nCand} 个候选方案未同时通过 ≥40% 捕获率与反踏空门禁。`;
+          }
+          return `Kept ${incM ? incM[1] : before}${incM ? ` (score ${incM[2]})` : ""}; ${plural(nCand, "candidate", "candidates")} did not pass the ≥40% capture and anti-turtle gate.`;
+        }
+        return !isZh && hasCjk(detail) ? `Arena check completed (${before} → ${after}).` : (detail || "—");
       }
 
       function applyTheme() {
@@ -768,6 +1100,12 @@
       function applyLangButtons() {
         el("langZhBtn").classList.toggle("active", state.lang === "zh");
         el("langEnBtn").classList.toggle("active", state.lang === "en");
+        if (typeof document !== "undefined") {
+          document.title = t("pageTitle");
+          if (document.documentElement) {
+            document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+          }
+        }
       }
 
       function destroyAllKlineCharts() {
@@ -812,7 +1150,7 @@
         const isLive = String(snap.vm_status || "").toLowerCase() === "running";
         const pill = el("vmStatusPill");
         pill.className = `status-pill ${isLive ? "live" : "sleep"}`;
-        el("vmStatusText").textContent = `${isLive ? t("running") : t("stopped")} · ${fmtShortTime(snap.generated_at)}`;
+        el("vmStatusText").textContent = `${isLive ? t("running") : t("stopped")} · ${fmtShortTime(snap.generated_at)} UTC`;
 
         // Static Labels
         el("lblEquity").textContent = t("lblEquity");
@@ -839,7 +1177,7 @@
         const realized = Number(acct.realized_pnl_usd || 0);
         const dailyPnl = Number(acct.daily_pnl_usd || 0);
         el("heroEquity").textContent = fmtUsd(eq, false);
-        el("acctModeBadge").textContent = acct.is_live ? "LIVE" : "DEMO (!IsLive)";
+        el("acctModeBadge").textContent = acct.is_live ? t("liveBadge") : t("demoBadge");
         el("acctModeBadge").className = `pill ${acct.is_live ? "red" : "green"}`;
         el("heroEquitySub").innerHTML = `
           <span>${isZh ? "累计净盈亏" : "Total Net"} <strong class="${realized >= 0 ? "pos" : "neg"}">${fmtUsd(realized, true)}</strong></span>
@@ -863,17 +1201,33 @@
             : `Daily Risk Left ${fmtUsd(acct.daily_loss_remaining_usd, false)} / ${fmtUsd(acct.daily_loss_limit_usd, false)}`;
         }
 
-        // Card 3: Stats
-        const closedCnt = Number(kpis.closed_trades || 0);
-        const wins = Number(kpis.wins || 0);
-        const losses = Number(kpis.losses || 0);
-        const wr = closedCnt > 0 ? ((wins / closedCnt) * 100).toFixed(1) : "0.0";
+        // Card 3: Stats (bind canonical kpis.total_trades / win_count / loss_count with closed-trade fallback)
+        const allTradesList = Array.isArray(snap.trades) ? snap.trades : [];
+        const closedList = allTradesList.filter((tr) => tr && tr.status !== "open");
+        const closedCnt = Number(
+          kpis.total_trades != null ? kpis.total_trades : (kpis.closed_trades != null ? kpis.closed_trades : closedList.length)
+        );
+        const wins = Number(
+          kpis.win_count != null ? kpis.win_count : (kpis.wins != null ? kpis.wins : closedList.filter((x) => Number(x.net_pnl_usd || 0) > 0).length)
+        );
+        const losses = Number(
+          kpis.loss_count != null ? kpis.loss_count : (kpis.losses != null ? kpis.losses : closedList.filter((x) => Number(x.net_pnl_usd || 0) < 0).length)
+        );
+        const netUsd = kpis.net_pnl_usd != null
+          ? Number(kpis.net_pnl_usd)
+          : closedList.reduce((acc, x) => acc + Number(x.net_pnl_usd || 0), 0);
+        const pfTxt = kpis.profit_factor != null && Number.isFinite(Number(kpis.profit_factor))
+          ? Number(kpis.profit_factor).toFixed(2)
+          : "—";
+        const wr = closedCnt > 0
+          ? (kpis.win_rate_pct != null ? Number(kpis.win_rate_pct).toFixed(1) : ((wins / closedCnt) * 100).toFixed(1))
+          : "0.0";
         el("heroWinRate").textContent = `${wr}% (${wins}W / ${losses}L)`;
-        const mdl = (snap.model_config && snap.model_config.model) || "gemini-4-hydrogen";
+        const mdl = formatModelName((snap.model_config && snap.model_config.model) || "gemini-4-hydrogen");
         el("heroModelBadge").textContent = mdl;
         el("heroStatsSub").textContent = isZh
-          ? `共 ${closedCnt} 笔闭环 · 净点数 ${fmtPips(kpis.total_pips)} · 手续费 ${fmtUsd(acct.total_fees_usd, false)}`
-          : `${closedCnt} closed · Net ${fmtPips(kpis.total_pips)} · Fees ${fmtUsd(acct.total_fees_usd, false)}`;
+          ? `共 ${closedCnt} 笔闭环 · 净盈亏 ${fmtUsd(netUsd, true)} · PF ${pfTxt} · 手续费 ${fmtUsd(acct.total_fees_usd, false)}`
+          : `${closedCnt} closed · Net ${fmtUsd(netUsd, true)} · PF ${pfTxt} · Fees ${fmtUsd(acct.total_fees_usd, false)}`;
 
         // Card 4: Strategy Risk Profile (pure EUR/USD) or v3 Capital Ladder
         const rp = (snap.model_config && snap.model_config.risk_profile) || {};
@@ -907,24 +1261,39 @@
       }
 
       /* 2. Render Equity Curve & Interactive Daily Bar Chart */
+      function buildActiveTradeDays(snap) {
+        const trades = Array.isArray(snap.trades) ? snap.trades : [];
+        const byDay = {};
+        trades.forEach((tr) => {
+          const d = tr.trading_day || "unknown";
+          if (!byDay[d]) byDay[d] = { trading_day: d, trade_count: 0, net_pnl_usd: 0 };
+          byDay[d].trade_count += 1;
+          byDay[d].net_pnl_usd += Number(tr.net_pnl_usd || 0);
+        });
+        const keys = Object.keys(byDay).sort(); // oldest -> newest
+        if (keys.length) return keys.map((k) => byDay[k]);
+        return (Array.isArray(snap.daily_reports) ? snap.daily_reports : [])
+          .filter((d) => Number(d.trade_count || 0) > 0 || Number(d.net_pnl_usd || 0) !== 0)
+          .slice()
+          .reverse();
+      }
+
       function renderCharts(snap) {
         const isZh = state.lang === "zh";
         const curve = Array.isArray(snap.equity_curve) ? snap.equity_curve : [];
-        const days = (Array.isArray(snap.daily_reports) ? snap.daily_reports : [])
-          .filter((d) => Number(d.trade_count || 0) > 0 || Number(d.net_pnl_usd || 0) !== 0)
-          .slice(0, 14)
-          .reverse();
+        const days = buildActiveTradeDays(snap);
 
         // Equity Curve Summary
         if (curve.length >= 2) {
           const first = Number(curve[0].equity_usd || 0);
           const last = Number(curve[curve.length - 1].equity_usd || 0);
           const diff = last - first;
+          const closedNodes = Math.max(0, curve.length - 1);
           el("eqDeltaPill").textContent = fmtUsd(diff, true);
           el("eqDeltaPill").className = `pill tnum ${diff >= 0 ? "green" : "red"}`;
           el("eqChartSub").textContent = isZh
-            ? `基准 ${fmtUsd(first, false)} → 当前 ${fmtUsd(last, false)}（${curve.length - 1} 笔成交节点）`
-            : `Start ${fmtUsd(first, false)} → Now ${fmtUsd(last, false)} (${curve.length - 1} closes)`;
+            ? `基准 ${fmtUsd(first, false)} → 当前 ${fmtUsd(last, false)}（${closedNodes} 笔成交节点）`
+            : `Start ${fmtUsd(first, false)} → Now ${fmtUsd(last, false)} (${plural(closedNodes, "close", "closes")})`;
         }
 
         // Best day pill
@@ -934,7 +1303,7 @@
           el("bestDayPill").className = `pill tnum ${Number(best.net_pnl_usd) >= 0 ? "green" : "red"}`;
         }
         el("dailyBarSub").textContent = state.dayFilter === "all"
-          ? (isZh ? `近 ${days.length} 个成交日 · 点击任意柱子聚焦当天交易` : `Last ${days.length} active days · Click bar to filter`)
+          ? (isZh ? `全部 ${days.length} 个成交日 · 点击任意柱子聚焦当天交易` : `All ${plural(days.length, "active day", "active days")} · Click bar to filter`)
           : (isZh ? `已选中 ${state.dayFilter}（再点一次恢复全部）` : `Filtered to ${state.dayFilter} (click again to reset)`);
 
         drawEquityCanvas(curve);
@@ -1069,10 +1438,13 @@
         ctx.fillText(`-$${maxAbs.toFixed(0)}`, 2, h - padB);
 
         const slotW = (w - padL - padR) / days.length;
-        const barW = Math.max(10, Math.min(34, slotW * 0.62));
+        const barW = Math.max(8, Math.min(30, slotW * 0.64));
+        const labelEvery = slotW < 26 ? 2 : 1;
+        ctx.textAlign = "center";
         days.forEach((d, i) => {
           const val = Number(d.net_pnl_usd || 0);
-          const x = padL + slotW * i + (slotW - barW) / 2;
+          const cx = padL + slotW * i + slotW / 2;
+          const x = cx - barW / 2;
           const yTop = val >= 0 ? yAt(val) : y0;
           const barH = Math.max(2, Math.abs(yAt(val) - y0));
           const selected = state.dayFilter === d.trading_day;
@@ -1089,16 +1461,20 @@
 
           // Value label on bar
           ctx.fillStyle = val >= 0 ? greenClr : redClr;
-          ctx.font = "10px monospace";
+          ctx.font = slotW < 30 ? "9px monospace" : "10px monospace";
           const lbl = `${val >= 0 ? "+" : ""}${val.toFixed(1)}`;
-          ctx.fillText(lbl, x + barW / 2 - 12, val >= 0 ? Math.max(11, yTop - 4) : Math.min(h - padB + 10, yTop + barH + 10));
+          ctx.fillText(lbl, cx, val >= 0 ? Math.max(11, yTop - 4) : Math.min(h - padB + 11, yTop + barH + 10));
 
-          // Date label
-          ctx.fillStyle = txtClr;
-          ctx.fillText(String(d.trading_day || "").slice(5), x + barW / 2 - 14, h - 7);
+          // Date label (always show first, last, selected, and spaced ticks)
+          if (i % labelEvery === 0 || i === days.length - 1 || selected) {
+            ctx.fillStyle = selected ? brandClr : txtClr;
+            ctx.font = slotW < 30 ? "9px monospace" : "10px monospace";
+            ctx.fillText(String(d.trading_day || "").slice(5), cx, h - 6);
+          }
 
           state.dailyBarRects.push({ x: padL + slotW * i, w: slotW, day: d.trading_day });
         });
+        ctx.textAlign = "left";
         ctx.restore();
       }
 
@@ -1122,7 +1498,7 @@
         el("btnFilterWin").classList.toggle("active", state.outcomeFilter === "win");
         el("btnFilterLoss").classList.toggle("active", state.outcomeFilter === "loss");
 
-        // Build Day Quick Chips (only days with trades)
+        // Build Day Quick Chips (ALL active trading days — matches All Days count & Daily Net PnL bar chart)
         const dayStats = {};
         allTrades.forEach((tr) => {
           const d = tr.trading_day || "unknown";
@@ -1133,7 +1509,7 @@
         const sortedDays = Object.keys(dayStats).sort((a, b) => (a < b ? 1 : -1));
         el("dayChipsBar").innerHTML = [
           `<button class="day-chip ${state.dayFilter === "all" ? "active" : ""}" data-day="all" type="button">${esc(t("allDays"))} (${sortedDays.length})</button>`,
-          ...sortedDays.slice(0, 14).map((d) => {
+          ...sortedDays.map((d) => {
             const st = dayStats[d];
             const cls = st.net > 0 ? "pos" : (st.net < 0 ? "neg" : "");
             return `<button class="day-chip ${state.dayFilter === d ? "active" : ""}" data-day="${esc(d)}" type="button">${esc(d.slice(5))} <span class="${cls}">${fmtUsd(st.net, true)}</span></button>`;
@@ -1179,8 +1555,10 @@
             const expanded = state.expandedTradeId === tid;
             const digits = Number.isFinite(Number(tr.digits)) ? Number(tr.digits) : 5;
             const dec = tr.decision_id ? decById[String(tr.decision_id)] : null;
-            const headline = tr.trigger_headline || (dec && dec.headline) || (isZh ? "自主成交记录" : "Execution Record");
-            const rationale = tr.ai_rationale || (dec && dec.rationale) || (isZh ? "无额外大模型文字记录。" : "No additional AI rationale recorded.");
+            const headline = cleanHeadline(tr.trigger_headline, dec, tr, isZh);
+            const exitLbl = formatExitReason(tr, isZh);
+            const modelLbl = formatModelName(dec && dec.model_version ? dec.model_version : (snap.model_config && snap.model_config.model) || "gemini-4-hydrogen");
+            const feedbackHtml = formatTradeFeedbackHtml(tr, dec, isZh, headline);
             const hasKline = Boolean(tr.kline && Array.isArray(tr.kline.m5) && tr.kline.m5.length > 0);
             const curTf = state.tradeTf[tid] || "m5";
 
@@ -1191,8 +1569,8 @@
                   <div class="kline-card">
                     <div class="kline-head">
                       <div class="kline-legend">
-                        <strong>${esc(tr.instrument || "EUR/USD")}</strong>
-                        <span>${hasKline ? (isZh ? "绿/红箭头=入出场 · 蓝虚线=新闻 · 红/绿横线=SL/TP" : "Arrows=Entry/Exit · Blue=News · Red/Green=SL/TP") : ""}</span>
+                        <strong>${esc(tr.instrument || "EUR/USD")} · ${hasKline ? esc(curTf.toUpperCase()) + " (UTC)" : "UTC"}</strong>
+                        <span>${hasKline ? (isZh ? "箭头=入场 · 圆点=新闻/平仓 · 虚线=Entry/SL/TP" : "Arrows=Entry · Dots=News/Exit · Dashed=Entry/SL/TP") : ""}</span>
                       </div>
                       ${hasKline ? `
                         <div class="tf-switch">
@@ -1229,22 +1607,22 @@
                       </div>
                       <div class="meta-cell">
                         <div class="meta-lbl">${esc(t("exitReason"))}</div>
-                        <div class="meta-val">${esc(isZh ? tr.exit_reason_zh : tr.exit_reason_en)}</div>
+                        <div class="meta-val">${esc(exitLbl)}</div>
                       </div>
                     </div>
                     <div class="feedback-box">
                       <div class="feedback-box-title">
                         <span>${esc(t("triggerNews"))}</span>
-                        <span class="mono" style="font-weight:500;color:var(--ink-3);">${fmtShortTime(tr.trigger_at || tr.opened_at)}</span>
+                        <span class="mono" style="font-weight:500;color:var(--ink-3);">${fmtShortTime(tr.trigger_at || tr.opened_at)} UTC</span>
                       </div>
                       <div>${esc(headline)}</div>
                     </div>
                     <div class="feedback-box">
                       <div class="feedback-box-title">
                         <span>${esc(t("aiFeedback"))}</span>
-                        <span class="pill blue">${esc(dec && dec.model_version ? dec.model_version : (snap.model_config && snap.model_config.model) || "gemini-4")}</span>
+                        <span class="pill blue">${esc(modelLbl)}</span>
                       </div>
-                      <div>${esc(rationale)}</div>
+                      <div>${feedbackHtml}</div>
                     </div>
                   </div>
                 </div>
@@ -1262,17 +1640,17 @@
                     <div class="trade-badges">
                       <span class="pill">${esc(tr.instrument || "EUR/USD")}</span>
                       <span class="pill ${tr.side === "long" ? "green" : "red"}">${esc(isZh ? tr.side_zh : tr.side_en)}</span>
-                      <span class="pill ${isOpen ? "blue" : ""}">${esc(isZh ? tr.exit_reason_zh : tr.exit_reason_en)}</span>
-                      ${hasKline ? `<span class="pill blue">K-Line</span>` : ""}
+                      <span class="pill ${isOpen ? "blue" : ""}">${esc(exitLbl)}</span>
+                      ${hasKline ? `<span class="pill blue">K-Line</span>` : `<span class="pill" title="${esc(t("noKlineData"))}">${isZh ? "仅归档 (>30天)" : "Archive (>30d)"}</span>`}
                     </div>
                     <div class="trade-headline" title="${esc(headline)}">${esc(headline)}</div>
                     <div class="trade-prices-line tnum mono">
-                      <span>${fmtShortTime(tr.opened_at)} → ${tr.closed_at ? fmtShortTime(tr.closed_at) : t("open")}</span>
+                      <span>${fmtShortTime(tr.opened_at)} → ${tr.closed_at ? fmtShortTime(tr.closed_at) + " UTC" : t("open")}</span>
                       <span>${fmtPrice(tr.entry_price, digits)} → ${fmtPrice(tr.exit_price, digits)}</span>
                       <span>${fmtDur(tr.holding_seconds)}</span>
                     </div>
                   </div>
-                  <button class="trade-expand-btn" type="button" data-toggle-tid="${esc(tid)}">${esc(expanded ? t("hideKline") : t("viewKline"))}</button>
+                  <button class="trade-expand-btn" type="button" data-toggle-tid="${esc(tid)}">${esc(expanded ? t("hideKline") : (hasKline ? t("viewKline") : t("viewDetailsOnly")))}</button>
                 </div>
                 ${detailHtml}
               </article>
@@ -1284,7 +1662,7 @@
               <div class="day-header tnum">
                 <strong>${esc(day)}</strong>
                 <div class="day-meta">
-                  <span>${list.length} ${isZh ? "笔" : "trades"} · ${isZh ? "胜率" : "WR"} ${dayWr}%</span>
+                  <span>${isZh ? `${list.length} 笔` : plural(list.length, "trade", "trades")} · ${isZh ? "胜率" : "WR"} ${dayWr}%</span>
                   <span>${fmtPips(dayPips)}</span>
                   <strong class="${dayNet >= 0 ? "pos" : "neg"}">${fmtUsd(dayNet, true)}</strong>
                 </div>
@@ -1341,13 +1719,18 @@
             height: 270,
             layout: { background: { color: bgColor }, textColor },
             grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-            timeScale: { timeVisible: true, secondsVisible: false, borderColor: gridColor },
-            rightPriceScale: { borderColor: gridColor },
+            timeScale: {
+              timeVisible: true, secondsVisible: false, borderColor: gridColor,
+              rightOffset: 4, fixLeftEdge: false, fixRightEdge: false,
+            },
+            rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.14, bottom: 0.14 } },
             crosshair: { mode: 1 },
           });
           const series = chart.addCandlestickSeries({
             upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
             wickUpColor: upColor, wickDownColor: downColor,
+            lastValueVisible: tr.status === "open",
+            priceLineVisible: tr.status === "open",
             priceFormat: { type: "price", precision: digits, minMove: Math.pow(10, -digits) },
           });
           series.setData(bars);
@@ -1385,18 +1768,37 @@
           markers.sort((a, b) => a.time - b.time);
           if (markers.length && typeof series.setMarkers === "function") series.setMarkers(markers);
 
-          // Entry / SL / TP Price Lines
-          if (tr.entry_price != null) {
-            series.createPriceLine({ price: Number(tr.entry_price), color: "#2563eb", lineWidth: 1, lineStyle: 2, title: "Entry" });
-          }
-          if (tr.stop_loss != null) {
-            series.createPriceLine({ price: Number(tr.stop_loss), color: downColor, lineWidth: 1, lineStyle: 2, title: "SL" });
-          }
-          if (tr.take_profit != null) {
-            series.createPriceLine({ price: Number(tr.take_profit), color: upColor, lineWidth: 1, lineStyle: 2, title: "TP" });
-          }
+          // Entry / SL / TP Price Lines with right-axis overlap suppression
+          const allP = bars.flatMap((b) => [b.low, b.high]);
+          [tr.entry_price, tr.stop_loss, tr.take_profit].forEach((p) => { if (p != null) allP.push(Number(p)); });
+          const pSpan = Math.max(Math.pow(10, -digits) * 5, Math.max(...allP) - Math.min(...allP));
+          const minSep = pSpan * 0.11;
+          const placedAxisPrices = [];
+          [
+            { price: tr.entry_price, color: "#2563eb", title: "Entry" },
+            { price: tr.take_profit, color: upColor, title: "TP" },
+            { price: tr.stop_loss, color: downColor, title: "SL" },
+          ].forEach((cfg) => {
+            if (cfg.price == null || !Number.isFinite(Number(cfg.price))) return;
+            const px = Number(cfg.price);
+            const collides = placedAxisPrices.some((prev) => Math.abs(prev - px) < minSep);
+            if (!collides) placedAxisPrices.push(px);
+            series.createPriceLine({
+              price: px,
+              color: cfg.color,
+              lineWidth: 1,
+              lineStyle: 2,
+              axisLabelVisible: !collides,
+              title: cfg.title,
+            });
+          });
 
-          chart.timeScale().fitContent();
+          // Give left & right padding so first/last X-axis ticks and markers are never clipped
+          if (typeof chart.timeScale().setVisibleLogicalRange === "function") {
+            chart.timeScale().setVisibleLogicalRange({ from: -2.5, to: bars.length + 2.5 });
+          } else {
+            chart.timeScale().fitContent();
+          }
           const onResize = () => {
             if (box.clientWidth > 0) chart.applyOptions({ width: box.clientWidth });
           };
@@ -1427,11 +1829,12 @@
         const stepX = (w - padL - padR) / Math.max(1, bars.length);
         const cw = Math.max(2, Math.min(9, stepX * 0.68));
 
-        // Price lines (Entry / SL / TP)
+        // Price lines (Entry / SL / TP) with vertical anti-overlap nudging
+        const placedY = [];
         [
           [tr.entry_price, "#2563eb", "Entry"],
-          [tr.stop_loss, downColor, "SL"],
           [tr.take_profit, upColor, "TP"],
+          [tr.stop_loss, downColor, "SL"],
         ].forEach(([p, clr, lbl]) => {
           if (p == null) return;
           const y = yAt(Number(p));
@@ -1440,9 +1843,12 @@
           ctx.strokeStyle = clr;
           ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
           ctx.restore();
+          let ty = y + 3;
+          while (placedY.some((py) => Math.abs(py - ty) < 12)) ty += 12;
+          placedY.push(ty);
           ctx.fillStyle = clr;
           ctx.font = "10px monospace";
-          ctx.fillText(lbl, w - padR + 4, y + 3);
+          ctx.fillText(lbl, w - padR + 4, Math.min(h - padB, Math.max(padT + 8, ty)));
         });
 
         bars.forEach((b, i) => {
@@ -1518,25 +1924,28 @@
 
         const runs = Array.isArray(evo.arena_runs) ? evo.arena_runs : [];
         const versions = Array.isArray(evo.version_history) ? evo.version_history : [];
-        const rows = runs.slice(0, 6).map((r) => `<tr>
-          <td class="mono">${fmtShortTime(r.run_at)}</td>
-          <td>${esc(r.outcome || "—")}</td>
-          <td>${esc(r.active_version_before || ver)} → ${esc(r.active_version_after || ver)}</td>
-          <td class="tnum">${r.cumulative_reward_score != null ? Number(r.cumulative_reward_score).toFixed(2) : "—"}</td>
-          <td>${esc(r.detail || "—")}</td>
-        </tr>`).join("");
+        const rows = runs.slice(0, 6).map((r) => {
+          const badge = formatEvoOutcome(r.outcome, isZh);
+          return `<tr>
+            <td class="mono">${fmtShortTime(r.run_at)} UTC</td>
+            <td><span class="pill ${badge.cls}">${esc(badge.text)}</span></td>
+            <td class="mono">${esc(r.active_version_before || ver)} → ${esc(r.active_version_after || ver)}</td>
+            <td class="tnum">${r.cumulative_reward_score != null ? Number(r.cumulative_reward_score).toFixed(2) : "—"}</td>
+            <td>${esc(formatEvoDetail(r, isZh))}</td>
+          </tr>`;
+        }).join("");
 
         el("evoArenaCompare").innerHTML = `
           <div class="table-wrap">
             <table>
               <thead><tr>
-                <th>${isZh ? "时间" : "Time"}</th>
+                <th>${isZh ? "时间 (UTC)" : "Time (UTC)"}</th>
                 <th>${isZh ? "结果" : "Outcome"}</th>
                 <th>${isZh ? "版本变更" : "Version"}</th>
                 <th>${isZh ? "评分" : "Score"}</th>
-                <th>${isZh ? "说明" : "Detail"}</th>
+                <th>${isZh ? "说明" : "Summary"}</th>
               </tr></thead>
-              <tbody>${rows || `<tr><td colspan="5" class="empty-cell">${isZh ? `当前稳定运行 ${esc(ver)}（历史版本数 ${versions.length}）` : `Stable on ${esc(ver)} (${versions.length} versions)`}</td></tr>`}</tbody>
+              <tbody>${rows || `<tr><td colspan="5" class="empty-cell">${isZh ? `当前稳定运行 ${esc(ver)}（历史版本数 ${versions.length}）` : `Stable on ${esc(ver)} (${plural(versions.length, "version", "versions")})`}</td></tr>`}</tbody>
             </table>
           </div>
         `;
@@ -1556,26 +1965,31 @@
         el("btnDecAll").classList.toggle("active", state.decShowAll);
 
         const mc = snap.market_state_card || {};
-        el("marketCardInline").textContent = mc.watch_condition
-          ? `${isZh ? "当前观察线" : "Watch"}: ${mc.watch_condition}`
-          : (mc.market_state_note ? String(mc.market_state_note).slice(0, 72) : "—");
+        if (mc.watch_condition) {
+          el("marketCardInline").textContent = `${isZh ? "当前观察线" : "Watch"}: ${mc.watch_condition}`;
+        } else if (isZh) {
+          el("marketCardInline").textContent = mc.market_state_note ? String(mc.market_state_note).slice(0, 72) : "—";
+        } else {
+          el("marketCardInline").textContent = `Market Bias: ${formatMarketBias(mc.market_bias, false)}${mc.updated_at ? ` · ${fmtShortTime(mc.updated_at)} UTC` : ""}`;
+        }
 
         el("decisionsList").innerHTML = shown.length
           ? shown.map((d) => {
-              const act = String(d.portfolio_action || d.state || "—");
-              const actCls = act === "SET_TARGET" ? "green" : (d.state === "risk_rejected" ? "red" : "blue");
+              const badge = formatDecisionBadge(d, isZh);
+              const title = cleanHeadline(d.headline || d.event_id, d, null, isZh);
+              const bodyHtml = formatDecisionBodyHtml(d, isZh);
               return `
                 <div class="dec-item">
                   <div class="dec-item-head">
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                      <span class="pill ${actCls}">${esc(act)}</span>
-                      <span class="pill">${esc(d.source || "macro")}</span>
-                      <span class="mono" style="color:var(--ink-3);">${fmtShortTime(d.timestamp)}</span>
+                      <span class="pill ${badge.cls}">${esc(badge.text)}</span>
+                      <span class="pill">${esc(formatSourceName(d.source, isZh))}</span>
+                      <span class="mono" style="color:var(--ink-3);">${fmtShortTime(d.timestamp)} UTC</span>
                     </div>
                     <span style="font-size:11px;color:var(--ink-3);">${esc(t("aiFeedback"))}</span>
                   </div>
-                  <div class="dec-item-title">${esc(d.headline || d.event_id)}</div>
-                  <div class="dec-item-body">${esc(d.rationale || "—")}</div>
+                  <div class="dec-item-title">${esc(title)}</div>
+                  <div class="dec-item-body">${bodyHtml}</div>
                 </div>
               `;
             }).join("")
@@ -1595,8 +2009,8 @@
         renderDecisionsDrawer(snap);
         el("footerNote").textContent =
           state.lang === "zh"
-            ? `EventLens 单页精简看板 · 快照时间 ${snap.generated_at || "—"} · 严格 Demo 隔离 (!Account.IsLive)`
-            : `EventLens Single-Page Dashboard · Snapshot ${snap.generated_at || "—"} · Strict Demo Isolation (!Account.IsLive)`;
+            ? `EventLens 单页精简看板 · 快照 ${fmtUtcFull(snap.generated_at)} · ${t("demoBadge")}`
+            : `EventLens Single-Page Dashboard · Snapshot ${fmtUtcFull(snap.generated_at)} · ${t("demoBadge")}`;
       }
 
       async function loadSnapshot() {
